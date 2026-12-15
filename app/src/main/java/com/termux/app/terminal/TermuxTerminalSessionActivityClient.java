@@ -302,6 +302,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // be stale, like current session not selected or scrolled to.
         checkAndScrollToSession(session);
         updateBackgroundColor();
+        termuxSessionListNotifyUpdated();
     }
 
     void notifyOfSessionChange() {
@@ -344,10 +345,20 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public void renameSession(final TerminalSession sessionToRename) {
         if (sessionToRename == null) return;
 
-        TextInputDialogUtils.textInput(mActivity, R.string.title_rename_session, sessionToRename.mSessionName, R.string.action_rename_session_confirm, text -> {
-            renameSession(sessionToRename, text);
-            termuxSessionListNotifyUpdated();
-        }, -1, null, -1, null, null);
+        mActivity.getTermuxUiState().showTextInputDialog(
+            mActivity.getString(R.string.title_rename_session),
+            sessionToRename.mSessionName != null ? sessionToRename.mSessionName : "",
+            mActivity.getString(R.string.action_rename_session_confirm),
+            text -> {
+                renameSession(sessionToRename, text);
+                termuxSessionListNotifyUpdated();
+            },
+            null,
+            null,
+            mActivity.getString(android.R.string.cancel),
+            null,
+            null
+        );
     }
 
     private void renameSession(TerminalSession sessionToRename, String text) {
@@ -366,8 +377,15 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         if (service == null) return;
 
         if (service.getTermuxSessionsSize() >= MAX_SESSIONS) {
-            new AlertDialog.Builder(mActivity).setTitle(R.string.title_max_terminals_reached).setMessage(R.string.msg_max_terminals_reached)
-                .setPositiveButton(android.R.string.ok, null).show();
+            mActivity.getTermuxUiState().showMessageDialog(
+                mActivity.getString(R.string.title_max_terminals_reached),
+                mActivity.getString(R.string.msg_max_terminals_reached),
+                mActivity.getString(android.R.string.ok),
+                null,
+                null,
+                null,
+                null
+            );
         } else {
             TerminalSession currentSession = mActivity.getCurrentSession();
 
@@ -384,7 +402,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             TerminalSession newTerminalSession = newTermuxSession.getTerminalSession();
             setCurrentSession(newTerminalSession);
 
-            mActivity.getDrawer().closeDrawers();
+            mActivity.closeDrawers();
         }
     }
 
@@ -462,12 +480,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
         final int indexOfSession = service.getIndexOfSession(session);
         if (indexOfSession < 0) return;
-        final ListView termuxSessionsListView = mActivity.findViewById(R.id.terminal_sessions_list);
-        if (termuxSessionsListView == null) return;
-
-        termuxSessionsListView.setItemChecked(indexOfSession, true);
-        // Delay is necessary otherwise sometimes scroll to newly added session does not happen
-        termuxSessionsListView.postDelayed(() -> termuxSessionsListView.smoothScrollToPosition(indexOfSession), 1000);
+        mActivity.getTermuxUiState().requestScrollToSession(indexOfSession);
     }
 
 
@@ -521,7 +534,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         if (!mActivity.isVisible()) return;
         TerminalSession session = mActivity.getCurrentSession();
         if (session != null && session.getEmulator() != null) {
-            mActivity.getWindow().getDecorView().setBackgroundColor(session.getEmulator().mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND]);
+            int color = session.getEmulator().mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND];
+            mActivity.getWindow().getDecorView().setBackgroundColor(color);
+            mActivity.getTermuxUiState().setTerminalBackgroundColor(color);
         }
     }
 

@@ -1,0 +1,210 @@
+name: Compose ARM64 Release
+
+on:
+  push:
+    branches:
+      - compose
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: compose-arm64-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build arm64-v8a (Android 7+)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TERMUX_PACKAGE_VARIANT: apt-android-7
+      TERMUX_APK_VERSION_TAG: compose
+      KEYSTORE_BASE64: ${{ secrets.TERMUX_KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.TERMUX_KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.TERMUX_KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.TERMUX_KEY_PASSWORD }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Preflight checks (fail fast)
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          chmod +x ./gradlew
+          test -x ./gradlew || { echo "::error::gradlew is missing or not executable"; exit 1; }
+          test -f gradle/wrapper/gradle-wrapper.properties
+          grep -qx 'minSdkVersion=24' gradle.properties || { echo "::error::minSdkVersion must be 24 (Android 7+)"; exit 1; }
+          grep -q 'abiFilters '\''arm64-v8a'\''' app/build.gradle || { echo "::error::app ABI filter must be arm64-v8a only"; exit 1; }
+          grep -Fq "abiFilters 'arm64-v8a'" termux-shared/build.gradle || { echo "::error::termux-shared ABI filter must be arm64-v8a only"; exit 1; }
+          grep -Fq "abiFilters 'arm64-v8a'" terminal-emulator/build.gradle || { echo "::error::terminal-emulator ABI filter must be arm64-v8a only"; exit 1; }
+          grep -q 'enableV2Signing true' app/build.gradle || { echo "::error::v2 signing must be enabled"; exit 1; }
+          grep -q 'enableV3Signing true' app/build.gradle || { echo "::error::v3 signing must be enabled"; exit 1; }
+
+          if [ -n "${KEYSTORE_BASE64}" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+            test -s "$RUNNER_TEMP/release.jks" || { echo "::error::Failed to decode keystore secret"; exit 1; }
+            test -n "${KEYSTORE_PASSWORD}" || { echo "::error::KEYSTORE_PASSWORD secret is missing"; exit 1; }
+            test -n "${KEY_ALIAS}" || { echo "::error::KEY_ALIAS secret is missing"; exit 1; }
+            test -n "${KEY_PASSWORD}" || { echo "::error::KEY_PASSWORD secret is missing"; exit 1; }
+            {
+              echo "TERMUX_KEYSTORE_PATH=$RUNNER_TEMP/release.jks"
+              echo "TERMUX_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "TERMUX_KEY_ALIAS=$KEY_ALIAS"
+              echo "TERMUX_KEY_PASSWORD=$KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "Using signing key from repository secrets."
+          else
+            test -f app/testkey_untrusted.jks || { echo "::error::No keystore secret and fallback app/testkey_untrusted.jks is missing"; exit 1; }
+            echo "No signing secrets configured; using repository fallback signing key."
+          fi
+
+          VERSION_NAME="$(grep -m 1 -E 'versionName "[^"]+"' app/build.gradle | sed -r 's/.*versionName "([^"]+)".*/\1/')"
+          test -n "$VERSION_NAME"
+          echo "APP_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "Preflight OK (version $VERSION_NAME)."
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Validate signing key (fail fast)
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${TERMUX_KEYSTORE_PATH:-}" ]; then
+            keytool -list -keystore "$TERMUX_KEYSTORE_PATH" -storepass "$TERMUX_KEYSTORE_PASSWORD" -alias "$TERMUX_KEY_ALIAS" >/dev/null
+            echo "Signing key from repository secrets validated."
+          else
+            keytool -list -keystore app/testkey_untrusted.jks -storepass xrj45yWGLbsO7W0v -alias alias >/dev/null
+            echo "Fallback signing key validated."
+          fi
+
+      - name: Setup Gradle (dependency and build cache)
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+          cache-read-only: false
+
+      - name: Cache Termux aarch64 bootstrap
+        uses: actions/cache@v6
+        with:
+          path: app/src/main/cpp/bootstrap-aarch64.zip
+          key: termux-bootstrap-aarch64-${{ hashFiles('app/build.gradle') }}
+
+      - name: Prepare native cache directories
+        shell: bash
+        run: |
+          mkdir -p \
+            app/.cxx \
+            termux-shared/.cxx \
+            terminal-emulator/.cxx \
+            app/build/intermediates/ndkBuild \
+            termux-shared/build/intermediates/ndkBuild \
+            terminal-emulator/build/intermediates/ndkBuild
+
+      - name: Cache native build intermediates
+        uses: actions/cache@v6
+        with:
+          path: |
+            app/.cxx
+            termux-shared/.cxx
+            terminal-emulator/.cxx
+            app/build/intermediates/ndkBuild
+            termux-shared/build/intermediates/ndkBuild
+            terminal-emulator/build/intermediates/ndkBuild
+          key: native-build-${{ runner.os }}-${{ hashFiles('app/src/main/cpp/Android.mk', 'app/src/main/cpp/termux-bootstrap.c', 'app/src/main/cpp/termux-bootstrap-zip.S', 'termux-shared/src/main/cpp/Android.mk', 'termux-shared/src/main/cpp/Application.mk', 'termux-shared/src/main/cpp/local-socket.cpp', 'terminal-emulator/src/main/jni/Android.mk', 'terminal-emulator/src/main/jni/termux.c', 'app/build.gradle', 'termux-shared/build.gradle', 'terminal-emulator/build.gradle', 'gradle.properties') }}
+          restore-keys: |
+            native-build-${{ runner.os }}-
+
+      - name: Configure Gradle (fail fast)
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew help --build-cache --console=plain --stacktrace
+
+      - name: Compile release sources (fail fast)
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :app:compileReleaseKotlin :app:compileReleaseJavaWithJavac \
+            --build-cache --console=plain --stacktrace
+
+      - name: Assemble signed release APK
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :app:assembleRelease --build-cache --console=plain --stacktrace
+
+      - name: Verify APK (arm64 only, minSdk 24, v2+v3)
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APK="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)"
+          test -n "$APK" || { echo "::error::Release APK not found"; find app/build/outputs/apk -maxdepth 3 -type f || true; exit 1; }
+          echo "Verifying $APK"
+
+          ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS="$(ls -d "$ANDROID_SDK"/build-tools/* | sort -V | tail -n 1)"
+          VERIFY_OUT="$("$BUILD_TOOLS/apksigner" verify --verbose --min-sdk-version 24 "$APK" 2>&1)"
+          echo "$VERIFY_OUT"
+          echo "$VERIFY_OUT" | grep -Eq "Verified using v2 scheme .*: true" || { echo "::error::APK is not signed with APK Signature Scheme v2"; exit 1; }
+          echo "$VERIFY_OUT" | grep -Eq "Verified using v3 scheme .*: true" || { echo "::error::APK is not signed with APK Signature Scheme v3"; exit 1; }
+
+          BADGING="$("$BUILD_TOOLS/aapt2" dump badging "$APK")"
+          echo "$BADGING" | grep -Eq "(sdkVersion|minSdkVersion):'24'" || { echo "::error::APK minSdk is not 24"; exit 1; }
+          echo "$BADGING" | grep -q "native-code: 'arm64-v8a'" || { echo "::error::APK is not arm64-v8a"; exit 1; }
+
+          LIBS="$(unzip -Z1 "$APK" | grep '^lib/' || true)"
+          test -n "$LIBS" || { echo "::error::APK contains no native libraries"; exit 1; }
+          if echo "$LIBS" | grep -v '^lib/arm64-v8a/' | grep -q .; then
+            echo "::error::APK contains non-arm64 native libraries"
+            echo "$LIBS"
+            exit 1
+          fi
+          echo "$LIBS" | grep -q '^lib/arm64-v8a/libtermux-bootstrap.so$' || { echo "::error::libtermux-bootstrap.so is missing"; exit 1; }
+
+          mkdir -p dist
+          cp "$APK" dist/termux-compose-arm64-v8a.apk
+          (cd dist && sha256sum termux-compose-arm64-v8a.apk > termux-compose-arm64-v8a.apk.sha256)
+
+      - name: Publish mutable GitHub release
+        timeout-minutes: 3
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="compose-latest"
+          TITLE="Termux Compose (arm64-v8a, Android 7+)"
+          NOTES="Automated Compose build from \`${GITHUB_SHA}\` on branch \`${GITHUB_REF_NAME}\`.
+
+          - ABI: arm64-v8a only
+          - Min Android: 7.0 (API 24)
+          - Signing: APK Signature Scheme v2 + v3
+          - Version: ${APP_VERSION_NAME}
+
+          This is a mutable release: the APK asset is replaced on every successful build of the \`compose\` branch."
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes "$NOTES" --latest
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES" --latest
+          fi
+
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            dist/termux-compose-arm64-v8a.apk \
+            dist/termux-compose-arm64-v8a.apk.sha256
