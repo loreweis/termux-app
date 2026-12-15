@@ -1,0 +1,214 @@
+name: Update libghostty Pin
+
+on:
+  schedule:
+    # Daily check for a newer ghostty-org/ghostty revision.
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      ghostty_ref:
+        description: 'ghostty-org/ghostty ref/commit to try (default: latest main)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: ghostty-pin-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Check & bump libghostty pin
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout compose
+        uses: actions/checkout@v6
+        with:
+          ref: compose
+
+      - name: Resolve target libghostty commit
+        id: target
+        shell: bash
+        env:
+          INPUT_REF: ${{ inputs.ghostty_ref }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "${INPUT_REF}" ]; then
+            SHA="$(gh api "repos/ghostty-org/ghostty/commits/${INPUT_REF}" --jq .sha)"
+          else
+            SHA="$(gh api repos/ghostty-org/ghostty/commits/main --jq .sha)"
+          fi
+          echo "$SHA" | grep -Eq '^[0-9a-f]{40}$' || { echo "::error::Invalid ghostty commit: $SHA"; exit 1; }
+
+          CURRENT="$(grep -oE 'ghostty/archive/[0-9a-f]{40}\.tar\.gz' terminal-emulator/src/main/zig/build.zig.zon \
+            | sed 's|.*/||; s|\.tar\.gz||' | head -n 1)"
+          test -n "$CURRENT" || { echo "::error::Could not read current ghostty pin from build.zig.zon"; exit 1; }
+
+          echo "Pinned: $CURRENT"
+          echo "Target: $SHA"
+          if [ "$SHA" = "$CURRENT" ]; then
+            echo "needs_update=false" >> "$GITHUB_OUTPUT"
+            echo "libghostty pin is already up to date ($CURRENT)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "needs_update=true" >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "target_sha=$SHA"
+            echo "current_sha=$CURRENT"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Setup Java 17
+        if: steps.target.outputs.needs_update == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Resolve Android NDK
+        if: steps.target.outputs.needs_update == 'true'
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          NDK_VERSION="$(grep -E '^ndkVersion=' gradle.properties | cut -d= -f2 | tr -d '[:space:]')"
+          NDK_DIR="$ANDROID_SDK/ndk/$NDK_VERSION"
+          if [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR="$(ls -d "$ANDROID_SDK"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          test -n "$NDK_DIR" && test -d "$NDK_DIR" || { echo "::error::Android NDK not found under $ANDROID_SDK/ndk"; exit 1; }
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "Using Android NDK: $NDK_DIR"
+
+      - name: Cache Zig 0.15.2 toolchain
+        if: steps.target.outputs.needs_update == 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/zig-0.15.2
+          key: zig-toolchain-0.15.2-${{ runner.os }}
+
+      - name: Install Zig 0.15.2
+        if: steps.target.outputs.needs_update == 'true'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIG_DIR="$HOME/.local/zig-0.15.2"
+          if [ ! -x "$ZIG_DIR/zig" ]; then
+            rm -rf "$ZIG_DIR"
+            mkdir -p "$ZIG_DIR"
+            curl -fsSL "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz" -o "$RUNNER_TEMP/zig.tar.xz"
+            echo "02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+            tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$ZIG_DIR" --strip-components=1
+          fi
+          echo "$ZIG_DIR" >> "$GITHUB_PATH"
+          echo "ZIG_EXECUTABLE=$ZIG_DIR/zig" >> "$GITHUB_ENV"
+          "$ZIG_DIR/zig" version
+
+      - name: Cache Zig build cache
+        if: steps.target.outputs.needs_update == 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/zig
+            terminal-emulator/src/main/zig/.zig-cache
+            terminal-emulator/src/main/zig/zig-pkg
+          key: zig-build-${{ runner.os }}-${{ hashFiles('terminal-emulator/src/main/zig/build.zig', 'terminal-emulator/src/main/zig/build.zig.zon', 'terminal-emulator/src/main/zig/src/**') }}
+          restore-keys: |
+            zig-build-${{ runner.os }}-
+
+      - name: Bump pin and verify libghostty build
+        id: bump
+        if: steps.target.outputs.needs_update == 'true'
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SHA="${{ steps.target.outputs.target_sha }}"
+          URL="https://github.com/ghostty-org/ghostty/archive/${SHA}.tar.gz"
+
+          chmod +x ./gradlew
+
+          echo "Fetching $URL to compute Zig package hash..."
+          HASH="$("$ZIG_EXECUTABLE" fetch "$URL" | tail -n 1 | tr -d '\r')"
+          echo "New hash: $HASH"
+          echo "$HASH" | grep -Eq '^[A-Za-z0-9._-]+$' || { echo "::error::Unexpected zig fetch output: $HASH"; exit 1; }
+
+          python3 - "$URL" "$HASH" <<'PY'
+          import re
+          import sys
+
+          path = "terminal-emulator/src/main/zig/build.zig.zon"
+          url, new_hash = sys.argv[1], sys.argv[2]
+          text = open(path, encoding="utf-8").read()
+          text, url_count = re.subn(
+              r"https://github\.com/ghostty-org/ghostty/archive/[0-9a-f]{40}\.tar\.gz",
+              url,
+              text,
+          )
+          text, hash_count = re.subn(
+              r'\.hash = "ghostty-[^"]+"',
+              f'.hash = "{new_hash}"',
+              text,
+          )
+          if url_count != 1 or hash_count != 1:
+              sys.exit(f"expected 1 ghostty URL and 1 ghostty hash, got {url_count} and {hash_count}")
+          open(path, "w", encoding="utf-8").write(text)
+          PY
+
+          git --no-pager diff -- terminal-emulator/src/main/zig/build.zig.zon
+
+          echo "::group::Build libtermux-ghostty.so against ${SHA} (Zig 0.15.2)"
+          set +e
+          ./gradlew :terminal-emulator:buildTermuxGhosttyReleaseJni --console=plain --stacktrace
+          BUILD_RC=$?
+          set -e
+          echo "::endgroup::"
+
+          if [ "$BUILD_RC" -ne 0 ]; then
+            git checkout -- terminal-emulator/src/main/zig/build.zig.zon
+            {
+              echo "### libghostty pin update rejected"
+              echo
+              echo "- Target: \`${SHA}\`"
+              echo "- Result: \`buildTermuxGhosttyReleaseJni\` failed with the current wrapper (Zig 0.15.2)."
+              echo "- Pin left unchanged at \`${{ steps.target.outputs.current_sha }}\`."
+              echo "- The newer libghostty likely needs Zig/wrapper updates (newer ghostty requires newer Zig and API changes)."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::libghostty ${SHA} failed to build with the current wrapper; pin left unchanged"
+            exit 1
+          fi
+
+      - name: Commit pin bump and trigger release build
+        if: steps.target.outputs.needs_update == 'true' && steps.bump.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SHA="${{ steps.target.outputs.target_sha }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add terminal-emulator/src/main/zig/build.zig.zon
+          git commit -m "chore: bump libghostty to ${SHA}"
+          git push origin HEAD:compose
+
+          # Pushes made with GITHUB_TOKEN do not trigger `push` workflows, so
+          # dispatch the release workflow explicitly.
+          gh workflow run compose_arm64_release.yml --repo "$GITHUB_REPOSITORY" --ref compose
+
+          {
+            echo "### libghostty pin updated"
+            echo
+            echo "- From: \`${{ steps.target.outputs.current_sha }}\`"
+            echo "- To: \`${SHA}\`"
+            echo "- Compose ARM64 Release workflow dispatched."
+          } >> "$GITHUB_STEP_SUMMARY"
