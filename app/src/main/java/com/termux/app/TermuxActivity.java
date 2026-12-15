@@ -27,6 +27,7 @@ import com.termux.app.api.file.FileReceiverActivity;
 import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
 import com.termux.app.terminal.io.TermuxTerminalExtraKeys;
 import com.termux.app.ui.TermuxComposeUi;
+import com.termux.app.ui.ExtraKeysState;
 import com.termux.app.ui.TermuxUiState;
 import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.activity.ActivityUtils;
@@ -41,7 +42,6 @@ import com.termux.app.activities.SettingsActivity;
 import com.termux.shared.termux.crash.TermuxCrashUtils;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.app.terminal.TermuxTerminalViewClient;
-import com.termux.shared.termux.extrakeys.ExtraKeysView;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.TermuxUtils;
 import com.termux.shared.termux.settings.properties.TermuxAppSharedProperties;
@@ -110,12 +110,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     TermuxUiState mUiState;
 
     /**
-     * The terminal extra keys view.
+     * Compose state holder for the terminal extra keys bar.
      */
-    ExtraKeysView mExtraKeysView;
+    ExtraKeysState mExtraKeysState;
 
     /**
-     * The client for the {@link #mExtraKeysView}.
+     * The client for the terminal extra keys bar.
      */
     TermuxTerminalExtraKeys mTermuxTerminalExtraKeys;
 
@@ -455,10 +455,17 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         mTermuxTerminalExtraKeys = new TermuxTerminalExtraKeys(this, mTerminalView,
             mTermuxTerminalViewClient, mTermuxTerminalSessionActivityClient);
 
-        mExtraKeysView = new ExtraKeysView(this, null);
-        mExtraKeysView.setExtraKeysViewClient(mTermuxTerminalExtraKeys);
-        mExtraKeysView.setButtonTextAllCaps(mProperties.shouldExtraKeysTextBeAllCaps());
-        mExtraKeysView.reload(mTermuxTerminalExtraKeys.getExtraKeysInfo(), mTerminalToolbarDefaultHeight);
+        mExtraKeysState = new ExtraKeysState();
+        mExtraKeysState.setExtraKeys(mTermuxTerminalExtraKeys.getExtraKeysInfo(), mProperties.shouldExtraKeysTextBeAllCaps());
+    }
+
+    /**
+     * Reload the extra keys matrix and style from termux.properties.
+     */
+    public void reloadExtraKeys() {
+        if (mTermuxTerminalExtraKeys == null || mExtraKeysState == null) return;
+        mTermuxTerminalExtraKeys.reloadExtraKeys();
+        mExtraKeysState.setExtraKeys(mTermuxTerminalExtraKeys.getExtraKeysInfo(), mProperties.shouldExtraKeysTextBeAllCaps());
     }
 
     public void toggleTerminalToolbar() {
@@ -730,16 +737,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         return mUiState != null && mUiState.getToolbarTextFocused();
     }
 
-    public ExtraKeysView getExtraKeysView() {
-        return mExtraKeysView;
-    }
-
     public TermuxTerminalExtraKeys getTermuxTerminalExtraKeys() {
         return mTermuxTerminalExtraKeys;
     }
 
-    public void setExtraKeysView(ExtraKeysView extraKeysView) {
-        mExtraKeysView = extraKeysView;
+    public ExtraKeysState getExtraKeysState() {
+        return mExtraKeysState;
     }
 
     public float getTerminalToolbarDefaultHeight() {
@@ -869,10 +872,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mProperties != null) {
             reloadProperties();
 
-            if (mExtraKeysView != null) {
-                mExtraKeysView.setButtonTextAllCaps(mProperties.shouldExtraKeysTextBeAllCaps());
-                mExtraKeysView.reload(mTermuxTerminalExtraKeys.getExtraKeysInfo(), mTerminalToolbarDefaultHeight);
-            }
+            reloadExtraKeys();
 
             // Update NightMode.APP_NIGHT_MODE
             TermuxThemeUtils.setAppNightMode(mProperties.getNightMode());

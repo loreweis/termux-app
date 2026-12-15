@@ -1,7 +1,6 @@
 package com.termux.app.ui
 
 import android.content.Intent
-import android.view.ViewGroup
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -138,15 +137,14 @@ private fun TerminalContent(activity: TermuxActivity, ui: TermuxUiState) {
     val preferences = activity.getPreferences()
     val toolbarVisible = ui.toolbarVisible
     val marginAdjustment = preferences.isTerminalMarginAdjustmentEnabled()
+    val extraKeysState = activity.getExtraKeysState()
+    val extraKeysInfo = extraKeysState?.extraKeysInfo
 
-    val layout = remember(revision) {
+    val layout = remember(revision, extraKeysInfo) {
         TerminalLayout(
             marginHorizontal = properties.getTerminalMarginHorizontal(),
             marginVertical = properties.getTerminalMarginVertical(),
-            toolbarRows = activity.getTermuxTerminalExtraKeys()
-                ?.getExtraKeysInfo()
-                ?.getMatrix()
-                ?.size ?: 1,
+            toolbarRows = extraKeysInfo?.matrix?.size ?: 1,
             toolbarScale = properties.getTerminalToolbarHeightScaleFactor()
         )
     }
@@ -174,6 +172,7 @@ private fun TerminalContent(activity: TermuxActivity, ui: TermuxUiState) {
             TerminalToolbar(
                 activity = activity,
                 ui = ui,
+                extraKeysState = extraKeysState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(toolbarHeight.dp)
@@ -193,6 +192,7 @@ private fun TerminalContent(activity: TermuxActivity, ui: TermuxUiState) {
 private fun TerminalToolbar(
     activity: TermuxActivity,
     ui: TermuxUiState,
+    extraKeysState: ExtraKeysState?,
     modifier: Modifier = Modifier
 ) {
     val pagerState = rememberPagerState(initialPage = ui.toolbarPage) { 2 }
@@ -221,14 +221,18 @@ private fun TerminalToolbar(
         modifier = modifier.background(Color.Black)
     ) { page ->
         if (page == 0) {
-            AndroidView(
-                factory = {
-                    val extraKeysView = activity.getExtraKeysView()
-                    (extraKeysView.parent as? ViewGroup)?.removeView(extraKeysView)
-                    extraKeysView
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+            if (extraKeysState != null) {
+                ExtraKeysBar(
+                    extraKeysInfo = extraKeysState.extraKeysInfo,
+                    allCaps = extraKeysState.allCaps,
+                    state = extraKeysState,
+                    onKeyClick = { button ->
+                        activity.getTermuxTerminalExtraKeys()
+                            ?.onExtraKeyButtonClick(button)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         } else {
             Box(
                 modifier = Modifier

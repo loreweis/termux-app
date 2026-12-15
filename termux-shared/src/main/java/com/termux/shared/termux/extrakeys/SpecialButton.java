@@ -4,7 +4,7 @@ import androidx.annotation.NonNull;
 
 import java.util.HashMap;
 
-/** The {@link Class} that implements special buttons for {@link ExtraKeysView}. */
+/** The {@link Class} that implements special buttons for the extra keys bar. */
 public class SpecialButton {
 
     private static final HashMap<String, SpecialButton> map = new HashMap<>();

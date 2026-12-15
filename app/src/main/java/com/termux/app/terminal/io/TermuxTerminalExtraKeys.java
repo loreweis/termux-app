@@ -1,11 +1,6 @@
 package com.termux.app.terminal.io;
 
-import android.annotation.SuppressLint;
-import android.view.Gravity;
-import android.view.View;
-
 import androidx.annotation.NonNull;
-import androidx.drawerlayout.widget.DrawerLayout;
 
 import com.termux.app.TermuxActivity;
 import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
@@ -81,9 +76,15 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
         return mExtraKeysInfo;
     }
 
-    @SuppressLint("RtlHardcoded")
+    /**
+     * Reload the extra keys and style from termux.properties.
+     */
+    public void reloadExtraKeys() {
+        setExtraKeys();
+    }
+
     @Override
-    public void onTerminalExtraKeyButtonClick(View view, String key, boolean ctrlDown, boolean altDown, boolean shiftDown, boolean fnDown) {
+    protected void onTerminalExtraKeyButtonClick(String key, boolean ctrlDown, boolean altDown, boolean shiftDown, boolean fnDown) {
         if ("KEYBOARD".equals(key)) {
             if(mTermuxTerminalViewClient != null)
                 mTermuxTerminalViewClient.onToggleSoftKeyboardRequest();
@@ -101,7 +102,7 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
             if (terminalView != null && terminalView.mEmulator != null)
                 terminalView.mEmulator.toggleAutoScrollDisabled();
         } else {
-            super.onTerminalExtraKeyButtonClick(view, key, ctrlDown, altDown, shiftDown, fnDown);
+            super.onTerminalExtraKeyButtonClick(key, ctrlDown, altDown, shiftDown, fnDown);
         }
     }
 
