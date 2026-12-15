@@ -357,7 +357,6 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             mActivity.getString(R.string.action_rename_session_confirm),
             text -> {
                 renameSession(sessionToRename, text);
-                termuxSessionListNotifyUpdated();
             },
             null,
             null,
@@ -367,7 +366,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         );
     }
 
-    private void renameSession(TerminalSession sessionToRename, String text) {
+    public void renameSession(TerminalSession sessionToRename, String text) {
         if (sessionToRename == null) return;
         sessionToRename.mSessionName = text;
         TermuxService service = mActivity.getTermuxService();
@@ -376,6 +375,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             if (termuxSession != null)
                 termuxSession.getExecutionCommand().shellName = text;
         }
+        termuxSessionListNotifyUpdated();
     }
 
     public void addNewSession(boolean isFailSafe, String sessionName) {
@@ -408,7 +408,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             TerminalSession newTerminalSession = newTermuxSession.getTerminalSession();
             setCurrentSession(newTerminalSession);
 
-            mActivity.closeDrawers();
+            mActivity.getTermuxUiState().dismissSessionListDialog();
         }
     }
 

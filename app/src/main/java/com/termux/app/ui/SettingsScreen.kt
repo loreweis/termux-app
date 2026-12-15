@@ -2,6 +2,8 @@ package com.termux.app.ui
 
 import android.content.Context
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -74,7 +76,10 @@ private fun parentRoute(route: String): String = when (route) {
 }
 
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(
+    onClose: (() -> Unit)? = null,
+    onOpenReport: ((title: String, markdown: String) -> Unit)? = null
+) {
     val context = LocalContext.current
     var route by rememberSaveable { mutableStateOf(ROUTE_ROOT) }
     var availablePlugins by remember { mutableStateOf(setOf<String>()) }
@@ -105,8 +110,8 @@ fun SettingsScreen() {
         }
     }
 
-    BackHandler(enabled = route != ROUTE_ROOT) {
-        route = parentRoute(route)
+    BackHandler(enabled = route != ROUTE_ROOT || onClose != null) {
+        if (route != ROUTE_ROOT) route = parentRoute(route) else onClose?.invoke()
     }
 
     when (route) {
@@ -149,7 +154,8 @@ fun SettingsScreen() {
 
         else -> SettingsListScreen(
             title = stringResource(R.string.title_activity_termux_settings),
-            onBack = null
+            onBack = null,
+            onClose = onClose
         ) {
             LazyColumn(Modifier.fillMaxSize()) {
                 item {
@@ -199,7 +205,7 @@ fun SettingsScreen() {
                     SettingsRow(
                         title = stringResource(R.string.about_preference_title),
                         summary = null,
-                        onClick = { openAbout(context) }
+                        onClick = { openAbout(context, onOpenReport) }
                     )
                 }
                 if (donateVisible) {
@@ -547,6 +553,7 @@ private fun TermuxWidgetDebugScreen(onBack: () -> Unit) {
 private fun SettingsListScreen(
     title: String,
     onBack: (() -> Unit)?,
+    onClose: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     Scaffold(
@@ -554,9 +561,16 @@ private fun SettingsListScreen(
             TopAppBar(
                 title = { Text(title) },
                 navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(onClick = onBack) {
-                            Text("←", fontSize = 24.sp)
+                    when {
+                        onBack != null -> {
+                            IconButton(onClick = onBack) {
+                                Text("←", fontSize = 24.sp)
+                            }
+                        }
+                        onClose != null -> {
+                            IconButton(onClick = onClose) {
+                                Text("✕", fontSize = 20.sp)
+                            }
                         }
                     }
                 }
@@ -692,7 +706,7 @@ private fun LogLevelRow(
     }
 }
 
-private fun openAbout(context: Context) {
+private fun openAbout(context: Context, onOpenReport: ((title: String, markdown: String) -> Unit)?) {
     Thread {
         val title = "About"
         val aboutString = StringBuilder()
@@ -706,6 +720,13 @@ private fun openAbout(context: Context) {
             .append(AndroidUtils.getDeviceInfoMarkdownString(context, true))
         aboutString.append("\n\n")
             .append(TermuxUtils.getImportantLinksMarkdownString(context))
+
+        val reportCallback = onOpenReport
+        if (reportCallback != null) {
+            val markdown = aboutString.toString()
+            Handler(Looper.getMainLooper()).post { reportCallback(title, markdown) }
+            return@Thread
+        }
 
         val userActionName = UserAction.ABOUT.getName()
         val reportInfo = ReportInfo(

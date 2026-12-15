@@ -1,48 +1,49 @@
 package com.termux.app.ui
 
-import android.content.Intent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DrawerState
-import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -53,7 +54,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -67,14 +67,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.termux.R
 import com.termux.app.TermuxActivity
-import com.termux.app.activities.SettingsActivity
-import com.termux.shared.activity.ActivityUtils
 import com.termux.shared.interact.ShareUtils
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
+import com.termux.terminal.TerminalSession
 
 private data class TerminalLayout(
     val marginHorizontal: Int,
@@ -83,26 +82,9 @@ private data class TerminalLayout(
     val toolbarScale: Float
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TermuxMainScreen(activity: TermuxActivity) {
     val ui = activity.getTermuxUiState()
-    val scope = rememberCoroutineScope()
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val sessionsRevision = ui.sessionListRevision
-
-    LaunchedEffect(ui.drawerOpen) {
-        if (ui.drawerOpen) {
-            if (!drawerState.isOpen) drawerState.open()
-        } else {
-            if (drawerState.isOpen) drawerState.close()
-        }
-    }
-    LaunchedEffect(drawerState) {
-        snapshotFlow { drawerState.isOpen }.collect { open ->
-            if (ui.drawerOpen != open) ui.drawerOpen = open
-        }
-    }
 
     TermuxTerminalTheme {
         Box(
@@ -110,18 +92,11 @@ fun TermuxMainScreen(activity: TermuxActivity) {
                 .fillMaxSize()
                 .background(Color(ui.terminalBackgroundColor))
         ) {
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                gesturesEnabled = !ui.drawerLocked,
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .systemBarsPadding()
-                    .displayCutoutPadding(),
-                drawerContent = {
-                    ModalDrawerSheet(modifier = Modifier.width(240.dp)) {
-                        DrawerContent(activity, ui, scope, drawerState, sessionsRevision)
-                    }
-                }
+                    .displayCutoutPadding()
             ) {
                 TerminalContent(activity, ui)
             }
@@ -271,19 +246,23 @@ private fun sendToolbarInput(activity: TermuxActivity, ui: TermuxUiState) {
 }
 
 @Composable
-private fun DrawerContent(
+private fun SessionListDialog(
     activity: TermuxActivity,
-    ui: TermuxUiState,
-    scope: CoroutineScope,
-    drawerState: DrawerState,
-    sessionsRevision: Int
+    ui: TermuxUiState
 ) {
-    val sessions: List<TermuxSession> = remember(sessionsRevision, activity.getTermuxService()) {
+    val sessions: List<TermuxSession> = remember(ui.sessionListRevision, activity.getTermuxService()) {
         activity.getTermuxService()?.getTermuxSessions()?.toList() ?: emptyList()
     }
     val listState = rememberLazyListState()
     val scrollTarget = ui.scrollToSessionIndex
+    var renameTarget by remember { mutableStateOf<TerminalSession?>(null) }
 
+    LaunchedEffect(Unit) {
+        val currentIndex = sessions.indexOfFirst { it.getTerminalSession() === activity.getCurrentSession() }
+        if (currentIndex >= 0) {
+            listState.scrollToItem(currentIndex)
+        }
+    }
     LaunchedEffect(scrollTarget) {
         if (scrollTarget != null) {
             if (sessions.isNotEmpty()) {
@@ -293,64 +272,245 @@ private fun DrawerContent(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+    Dialog(
+        onDismissRequest = { ui.dismissDialog() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Row(modifier = Modifier.fillMaxWidth()) {
-            IconButton(
-                onClick = {
-                    scope.launch { drawerState.close() }
-                    ActivityUtils.startActivity(
-                        activity,
-                        Intent(activity, SettingsActivity::class.java)
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 32.dp),
+            shape = RoundedCornerShape(16.dp),
+            tonalElevation = 4.dp,
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = stringResource(R.string.action_sessions),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
+                    HorizontalDivider()
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp),
+                        state = listState
+                    ) {
+                        itemsIndexed(sessions) { index, termuxSession ->
+                            SessionRow(
+                                activity = activity,
+                                ui = ui,
+                                index = index,
+                                termuxSession = termuxSession,
+                                onRenameRequest = { session -> renameTarget = session }
+                            )
+                        }
+                    }
+
+                    HorizontalDivider()
+                    Row(modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                        DialogActionButton(
+                            text = stringResource(R.string.action_toggle_soft_keyboard),
+                            onClick = {
+                                ui.dismissDialog()
+                                activity.getTermuxTerminalViewClient().onToggleSoftKeyboardRequest()
+                            },
+                            onLongClick = { activity.toggleTerminalToolbar() },
+                            modifier = Modifier.weight(1f)
+                        )
+                        DialogActionButton(
+                            text = stringResource(R.string.action_new_session),
+                            onClick = {
+                                activity.getTermuxTerminalSessionClient().addNewSession(false, null)
+                            },
+                            onLongClick = { showNewNamedSessionDialog(activity, ui) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                val target = renameTarget
+                if (target != null) {
+                    RenameSessionOverlay(
+                        session = target,
+                        onDismiss = { renameTarget = null },
+                        onConfirm = { name ->
+                            activity.getTermuxTerminalSessionClient().renameSession(target, name)
+                            renameTarget = null
+                        }
                     )
                 }
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_settings),
-                    contentDescription = stringResource(R.string.action_open_settings)
-                )
             }
         }
+    }
+}
 
-        LazyColumn(
+@Composable
+private fun BoxScope.RenameSessionOverlay(
+    session: TerminalSession,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var name by remember(session) { mutableStateOf(session.mSessionName ?: "") }
+    Box(
+        modifier = Modifier
+            .matchParentSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .clickable(onClick = onDismiss),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            state = listState
+                .fillMaxWidth()
+                .padding(12.dp)
+                .clickable { },
+            shape = RoundedCornerShape(16.dp),
+            tonalElevation = 6.dp,
+            color = MaterialTheme.colorScheme.surface
         ) {
-            itemsIndexed(sessions) { index, termuxSession ->
-                SessionRow(activity, index, termuxSession)
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = stringResource(R.string.title_rename_session),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text(stringResource(android.R.string.cancel))
+                    }
+                    TextButton(onClick = { onConfirm(name) }) {
+                        Text(stringResource(R.string.action_rename_session_confirm))
+                    }
+                }
             }
         }
+    }
+}
 
-        Row(modifier = Modifier.fillMaxWidth().height(48.dp)) {
-            DrawerActionButton(
-                text = stringResource(R.string.action_toggle_soft_keyboard),
-                onClick = {
-                    activity.getTermuxTerminalViewClient().onToggleSoftKeyboardRequest()
-                    activity.closeDrawers()
-                },
-                onLongClick = { activity.toggleTerminalToolbar() },
-                modifier = Modifier.weight(1f)
+@Composable
+private fun SettingsDialog(ui: TermuxUiState) {
+    Dialog(
+        onDismissRequest = { ui.dismissDialog() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight()
+                .systemBarsPadding()
+                .imePadding()
+                .padding(12.dp),
+            shape = RoundedCornerShape(20.dp),
+            tonalElevation = 4.dp,
+            color = MaterialTheme.colorScheme.background
+        ) {
+            SettingsScreen(
+                onClose = { ui.dismissDialog() },
+                onOpenReport = { title, markdown ->
+                    ui.showReportDialog(title, markdown)
+                }
             )
-            DrawerActionButton(
-                text = stringResource(R.string.action_new_session),
-                onClick = {
-                    activity.getTermuxTerminalSessionClient().addNewSession(false, null)
-                },
-                onLongClick = { showNewNamedSessionDialog(activity, ui) },
-                modifier = Modifier.weight(1f)
-            )
+        }
+    }
+}
+
+@Composable
+private fun ReportDialog(activity: TermuxActivity, ui: TermuxUiState, dialog: TermuxDialog.Report) {
+    Dialog(
+        onDismissRequest = { ui.dismissDialog() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight()
+                .systemBarsPadding()
+                .imePadding()
+                .padding(12.dp),
+            shape = RoundedCornerShape(20.dp),
+            tonalElevation = 4.dp,
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = dialog.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { ui.dismissDialog() }) {
+                        Text(stringResource(R.string.action_close))
+                    }
+                }
+                HorizontalDivider()
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp)
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = dialog.markdown,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = {
+                        ShareUtils.copyTextToClipboard(activity, dialog.markdown, null)
+                    }) {
+                        Text(stringResource(R.string.action_copy))
+                    }
+                    TextButton(onClick = {
+                        ShareUtils.shareText(
+                            activity,
+                            dialog.title,
+                            dialog.markdown,
+                            activity.getString(com.termux.shared.R.string.title_report_text)
+                        )
+                    }) {
+                        Text(stringResource(R.string.action_share))
+                    }
+                }
+            }
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun DrawerActionButton(
+private fun DialogActionButton(
     text: String,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
@@ -392,8 +552,10 @@ private fun showNewNamedSessionDialog(activity: TermuxActivity, ui: TermuxUiStat
 @Composable
 private fun SessionRow(
     activity: TermuxActivity,
+    ui: TermuxUiState,
     index: Int,
-    termuxSession: TermuxSession
+    termuxSession: TermuxSession,
+    onRenameRequest: (TerminalSession) -> Unit
 ) {
     val session = termuxSession.getTerminalSession() ?: return
     val name = session.mSessionName ?: ""
@@ -412,7 +574,7 @@ private fun SessionRow(
             append(name)
         }
         if (title.isNotEmpty()) {
-            append(if (name.isEmpty()) " " else "\n")
+            append(if (name.isEmpty()) "" else "\n")
             withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
                 append(title)
             }
@@ -433,10 +595,10 @@ private fun SessionRow(
             .combinedClickable(
                 onClick = {
                     activity.getTermuxTerminalSessionClient().setCurrentSession(session)
-                    activity.closeDrawers()
+                    ui.dismissDialog()
                 },
                 onLongClick = {
-                    activity.getTermuxTerminalSessionClient().renameSession(session)
+                    onRenameRequest(session)
                 }
             )
             .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -448,6 +610,12 @@ private fun TermuxDialogs(activity: TermuxActivity, ui: TermuxUiState) {
     val dialog = ui.dialog ?: return
 
     when (dialog) {
+        is TermuxDialog.SessionList -> SessionListDialog(activity, ui)
+
+        is TermuxDialog.Settings -> SettingsDialog(ui)
+
+        is TermuxDialog.Report -> ReportDialog(activity, ui, dialog)
+
         is TermuxDialog.Message -> {
             val title = dialog.title
             val positiveLabel = dialog.positiveLabel

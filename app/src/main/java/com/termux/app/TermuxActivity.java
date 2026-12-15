@@ -37,8 +37,7 @@ import com.termux.shared.android.PermissionUtils;
 import com.termux.shared.data.DataUtils;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.TermuxConstants.TERMUX_APP.TERMUX_ACTIVITY;
-import com.termux.app.activities.HelpActivity;
-import com.termux.app.activities.SettingsActivity;
+import com.termux.shared.interact.ShareUtils;
 import com.termux.shared.termux.crash.TermuxCrashUtils;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.app.terminal.TermuxTerminalViewClient;
@@ -167,9 +166,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private static final int CONTEXT_MENU_HELP_ID = 7;
     private static final int CONTEXT_MENU_SETTINGS_ID = 8;
     private static final int CONTEXT_MENU_REPORT_ID = 9;
+    private static final int CONTEXT_MENU_SESSIONS_ID = 12;
 
     private static final String ARG_TERMINAL_TOOLBAR_TEXT_INPUT = "terminal_toolbar_text_input";
     private static final String ARG_ACTIVITY_RECREATED = "activity_recreated";
+
+    private static final String EXTRA_SHOW_SETTINGS = "com.termux.app.show_settings";
 
     private static final String LOG_TAG = "TermuxActivity";
 
@@ -220,6 +222,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         TermuxComposeUi.attach(this);
 
+        if (savedInstanceState == null) {
+            handleLaunchIntent(getIntent());
+        }
+
         registerForContextMenu(mTerminalView);
 
         FileReceiverActivity.updateFileReceiverActivityComponentsState(this);
@@ -246,6 +252,21 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         // Send the {@link TermuxConstants#BROADCAST_TERMUX_OPENED} broadcast to notify apps that Termux
         // app has been opened.
         TermuxUtils.sendTermuxOpenedBroadcast(this);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent == null) return;
+        handleLaunchIntent(intent);
+    }
+
+    private void handleLaunchIntent(Intent intent) {
+        if (intent == null || mUiState == null) return;
+        if (intent.getBooleanExtra(EXTRA_SHOW_SETTINGS, false)) {
+            intent.removeExtra(EXTRA_SHOW_SETTINGS);
+            mUiState.showSettingsDialog();
+        }
     }
 
     @Override
@@ -305,7 +326,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             mTermuxTerminalViewClient.onStop();
 
         unregisterTermuxActivityBroadcastReceiver();
-        closeDrawers();
     }
 
     @Override
@@ -491,11 +511,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     @SuppressLint("RtlHardcoded")
     @Override
     public void onBackPressed() {
-        if (isDrawerOpen()) {
-            closeDrawers();
-        } else {
-            finishActivityIfNotFinishing();
-        }
+        finishActivityIfNotFinishing();
     }
 
     public void finishActivityIfNotFinishing() {
@@ -523,6 +539,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         boolean autoFillEnabled = mTerminalView.isAutoFillEnabled();
 
+        menu.add(Menu.NONE, CONTEXT_MENU_SESSIONS_ID, Menu.NONE, R.string.action_sessions);
         menu.add(Menu.NONE, CONTEXT_MENU_SELECT_URL_ID, Menu.NONE, R.string.action_select_url);
         menu.add(Menu.NONE, CONTEXT_MENU_SHARE_TRANSCRIPT_ID, Menu.NONE, R.string.action_share_transcript);
         if (!DataUtils.isNullOrEmpty(mTerminalView.getStoredSelectedText()))
@@ -552,6 +569,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         TerminalSession session = getCurrentSession();
 
         switch (item.getItemId()) {
+            case CONTEXT_MENU_SESSIONS_ID:
+                mUiState.showSessionListDialog();
+                return true;
             case CONTEXT_MENU_SELECT_URL_ID:
                 mTermuxTerminalViewClient.showUrlSelection();
                 return true;
@@ -580,10 +600,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 toggleKeepScreenOn();
                 return true;
             case CONTEXT_MENU_HELP_ID:
-                ActivityUtils.startActivity(this, new Intent(this, HelpActivity.class));
+                ShareUtils.openUrl(this, TermuxConstants.TERMUX_WIKI_URL);
                 return true;
             case CONTEXT_MENU_SETTINGS_ID:
-                ActivityUtils.startActivity(this, new Intent(this, SettingsActivity.class));
+                mUiState.showSettingsDialog();
                 return true;
             case CONTEXT_MENU_REPORT_ID:
                 mTermuxTerminalViewClient.reportIssueFromTranscript();
@@ -708,25 +728,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     public TermuxUiState getTermuxUiState() {
         return mUiState;
-    }
-
-    public void openDrawer() {
-        if (mUiState != null) mUiState.setDrawerOpen(true);
-    }
-
-    public void closeDrawers() {
-        if (mUiState != null) mUiState.setDrawerOpen(false);
-    }
-
-    public boolean isDrawerOpen() {
-        return mUiState != null && mUiState.getDrawerOpen();
-    }
-
-    public void setDrawerLocked(boolean locked) {
-        if (mUiState != null) {
-            mUiState.setDrawerLocked(locked);
-            if (locked) mUiState.setDrawerOpen(false);
-        }
     }
 
     public void setRootViewLoggingEnabled(boolean enabled) {

@@ -47,8 +47,10 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.termux"
-            android:targetClass="com.termux.app.activities.SettingsActivity"
-            android:name="android.shortcut.conversation"/>
+            android:targetClass="com.termux.app.TermuxActivity"
+            android:name="android.shortcut.conversation">
+            <extra android:name="com.termux.app.show_settings" android:value="true"/>
+        </intent>
     </shortcut>
 
 </shortcuts>

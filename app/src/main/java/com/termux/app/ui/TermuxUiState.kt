@@ -39,6 +39,15 @@ sealed interface TermuxDialog {
     data class UrlSelection(
         val urls: List<String>
     ) : TermuxDialog
+
+    data object SessionList : TermuxDialog
+
+    data object Settings : TermuxDialog
+
+    data class Report(
+        val title: String,
+        val markdown: String
+    ) : TermuxDialog
 }
 
 /**
@@ -56,10 +65,6 @@ class TermuxUiState {
     var toolbarText by mutableStateOf("")
 
     var toolbarTextFocused by mutableStateOf(false)
-
-    var drawerOpen by mutableStateOf(false)
-
-    var drawerLocked by mutableStateOf(false)
 
     var terminalRevision by mutableIntStateOf(0)
 
@@ -150,7 +155,41 @@ class TermuxUiState {
         dialog = TermuxDialog.UrlSelection(urls)
     }
 
+    fun showSessionListDialog() {
+        runOnMain {
+            dialog = TermuxDialog.SessionList
+        }
+    }
+
+    fun dismissSessionListDialog() {
+        runOnMain {
+            if (dialog is TermuxDialog.SessionList) dialog = null
+        }
+    }
+
+    fun toggleSessionListDialog() {
+        runOnMain {
+            dialog = if (dialog is TermuxDialog.SessionList) null else TermuxDialog.SessionList
+        }
+    }
+
+    fun showSettingsDialog() {
+        runOnMain { dialog = TermuxDialog.Settings }
+    }
+
+    fun showReportDialog(title: String, markdown: String) {
+        runOnMain { dialog = TermuxDialog.Report(title, markdown) }
+    }
+
     fun dismissDialog() {
         dialog = null
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            Handler(Looper.getMainLooper()).post(block)
+        }
     }
 }

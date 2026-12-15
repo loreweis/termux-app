@@ -90,10 +90,7 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
                 mTermuxTerminalViewClient.onToggleSoftKeyboardRequest();
         } else if ("DRAWER".equals(key)) {
             TermuxActivity activity = mTermuxTerminalViewClient.getActivity();
-            if (activity.isDrawerOpen())
-                activity.closeDrawers();
-            else
-                activity.openDrawer();
+            activity.getTermuxUiState().toggleSessionListDialog();
         } else if ("PASTE".equals(key)) {
             if(mTermuxTerminalSessionActivityClient != null)
                 mTermuxTerminalSessionActivityClient.onPasteTextFromClipboard(null);

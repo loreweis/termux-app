@@ -28,7 +28,6 @@ import com.termux.shared.termux.terminal.TermuxTerminalViewClientBase;
 import com.termux.shared.termux.extrakeys.SpecialButton;
 import com.termux.shared.android.AndroidUtils;
 import com.termux.shared.termux.TermuxConstants;
-import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.models.ReportInfo;
 import com.termux.app.models.UserAction;
 import com.termux.app.terminal.io.KeyboardShortcut;
@@ -247,8 +246,6 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
     @Override
     public void copyModeChanged(boolean copyMode) {
-        // Disable drawer while copying.
-        mActivity.setDrawerLocked(copyMode);
     }
 
 
@@ -271,9 +268,9 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP || unicodeChar == 'p' /* previous */) {
                 mTermuxTerminalSessionActivityClient.switchToSession(false);
             } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                mActivity.openDrawer();
+                mActivity.getTermuxUiState().showSessionListDialog();
             } else if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                mActivity.closeDrawers();
+                mActivity.getTermuxUiState().dismissSessionListDialog();
             } else if (unicodeChar == 'k'/* keyboard */) {
                 onToggleSoftKeyboardRequest();
             } else if (unicodeChar == 'm'/* menu */) {
@@ -787,7 +784,11 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                     Environment.getExternalStorageDirectory() + "/" +
                         FileUtils.sanitizeFileName(TermuxConstants.TERMUX_APP_NAME + "-" + userActionName + ".log", true, true));
 
-                ReportActivity.startReportActivity(mActivity, reportInfo);
+                StringBuilder markdown = new StringBuilder();
+                if (reportInfo.reportStringPrefix != null) markdown.append(reportInfo.reportStringPrefix);
+                markdown.append(ReportInfo.getReportInfoMarkdownString(reportInfo));
+                if (reportInfo.reportStringSuffix != null) markdown.append(reportInfo.reportStringSuffix);
+                mActivity.getTermuxUiState().showReportDialog(title, markdown.toString());
             }
         }.start();
     }
