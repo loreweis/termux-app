@@ -41,7 +41,6 @@ import com.termux.shared.termux.data.TermuxUrlUtils;
 import com.termux.shared.view.KeyboardUtils;
 import com.termux.shared.view.ViewUtils;
 import com.termux.terminal.KeyHandler;
-import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
 
 import java.util.ArrayList;
@@ -51,6 +50,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
+import androidx.annotation.Nullable;
 import androidx.drawerlayout.widget.DrawerLayout;
 
 public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
@@ -115,10 +115,11 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
         mTerminalCursorBlinkerStateAlreadySet = false;
 
-        if (mActivity.getTerminalView().mEmulator != null) {
+        TerminalSession currentSession = mActivity.getCurrentSession();
+        if (currentSession != null && currentSession.hasActiveTerminalBackend()) {
             // Start terminal cursor blinking if enabled
-            // If emulator is already set, then start blinker now, otherwise wait for onEmulatorSet()
-            // event to start it. This is needed since onEmulatorSet() may not be called after
+            // If backend is already ready, then start blinker now, otherwise wait for onTerminalReady()
+            // event to start it. This is needed since onTerminalReady() may not be called after
             // TermuxActivity is started after device display timeout with double tap and not power button.
             setTerminalCursorBlinkerState(true);
             mTerminalCursorBlinkerStateAlreadySet = true;
@@ -152,15 +153,15 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     }
 
     /**
-     * Should be called when {@link com.termux.view.TerminalView#mEmulator} is set
+     * Should be called when the terminal backend of the attached session is ready.
      */
     @Override
-    public void onEmulatorSet() {
+    public void onTerminalReady() {
         if (!mTerminalCursorBlinkerStateAlreadySet) {
             // Start terminal cursor blinking if enabled
             // We need to wait for the first session to be attached that's set in
             // TermuxActivity.onServiceConnected() and then the multiple calls to TerminalView.updateSize()
-            // where the final one eventually sets the mEmulator when width/height is not 0. Otherwise
+            // where the final one eventually initializes the Ghostty backend when width/height is not 0. Otherwise
             // blinker will not start again if TermuxActivity is started again after exiting it with
             // double back press. Check TerminalView.setTerminalCursorBlinkerState().
             setTerminalCursorBlinkerState(true);
@@ -184,26 +185,42 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
     @Override
     public void onSingleTapUp(MotionEvent e) {
-        TerminalEmulator term = mActivity.getCurrentSession().getEmulator();
+        TerminalSession session = mActivity.getCurrentSession();
+        if (session == null || !session.hasActiveTerminalBackend()) return;
 
-        if (mActivity.getProperties().shouldOpenTerminalTranscriptURLOnClick()) {
-            int[] columnAndRow = mActivity.getTerminalView().getColumnAndRow(e, true);
-            String wordAtTap = term.getScreen().getWordAtLocation(columnAndRow[0], columnAndRow[1]);
-            LinkedHashSet<CharSequence> urlSet = TermuxUrlUtils.extractUrls(wordAtTap);
-
-            if (!urlSet.isEmpty()) {
-                String url = (String) urlSet.iterator().next();
-                ShareUtils.openUrl(mActivity, url);
-                return;
-            }
+        String url = getTerminalTranscriptUrlOnTap(e);
+        if (url != null) {
+            ShareUtils.openUrl(mActivity, url);
+            return;
         }
 
-        if (!term.isMouseTrackingActive() && !e.isFromSource(InputDevice.SOURCE_MOUSE)) {
+        if (!session.isMouseTrackingActive() && !e.isFromSource(InputDevice.SOURCE_MOUSE)) {
             if (!KeyboardUtils.areDisableSoftKeyboardFlagsSet(mActivity))
                 KeyboardUtils.showSoftKeyboard(mActivity, mActivity.getTerminalView());
             else
                 Logger.logVerbose(LOG_TAG, "Not showing soft keyboard onSingleTapUp since its disabled");
         }
+    }
+
+    @Override
+    public void onSoftKeyboardDismissed() {
+        KeyboardUtils.hideSoftKeyboard(mActivity, mActivity.getTerminalView());
+    }
+
+    @Override
+    public boolean shouldOpenTerminalTranscriptURLOnClick() {
+        return mActivity.getProperties().shouldOpenTerminalTranscriptURLOnClick();
+    }
+
+    @Nullable
+    @Override
+    public String getTerminalTranscriptUrlOnTap(MotionEvent e) {
+        return getTerminalTranscriptUrlOnTap(
+            e,
+            mActivity.getCurrentSession(),
+            mActivity.getTerminalView(),
+            mActivity.getProperties()
+        );
     }
 
     @Override
@@ -292,7 +309,8 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     public boolean onKeyUp(int keyCode, KeyEvent e) {
         // If emulator is not set, like if bootstrap installation failed and user dismissed the error
         // dialog, then just exit the activity, otherwise they will be stuck in a broken state.
-        if (keyCode == KeyEvent.KEYCODE_BACK && mActivity.getTerminalView().mEmulator == null) {
+        TerminalSession currentSession = mActivity.getCurrentSession();
+        if (keyCode == KeyEvent.KEYCODE_BACK && (currentSession == null || !currentSession.hasActiveTerminalBackend())) {
             mActivity.finishActivityIfNotFinishing();
             return true;
         }
@@ -448,8 +466,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             }
 
             if (resultingKeyCode != -1) {
-                TerminalEmulator term = session.getEmulator();
-                session.write(KeyHandler.getCode(resultingKeyCode, 0, term.isCursorKeysApplicationMode(), term.isKeypadApplicationMode()));
+                session.write(KeyHandler.getCode(resultingKeyCode, 0, session.isCursorKeysApplicationMode(), session.isKeypadApplicationMode()));
             } else if (resultingCodePoint != -1) {
                 session.writeCodePoint(altDown, resultingCodePoint);
             }
@@ -782,7 +799,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
         String text = ShareUtils.getTextStringFromClipboardIfSet(mActivity, true);
         if (text != null)
-            session.getEmulator().paste(text);
+            session.paste(text);
     }
 
 }

@@ -7,6 +7,8 @@ import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 
+import androidx.annotation.Nullable;
+
 import java.io.File;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
@@ -15,36 +17,42 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * A terminal session, consisting of a process coupled to a terminal interface.
  * <p>
- * The subprocess will be executed by the constructor, and when the size is made known by a call to
- * {@link #updateSize(int, int, int, int)} terminal emulation will begin and threads will be spawned to handle the subprocess I/O.
- * All terminal emulation and callback methods will be performed on the main thread.
+ * The subprocess will be executed after the first successful call to
+ * {@link #updateSize(int, int, int, int)}. At that point the Ghostty backend is initialized and
+ * threads are spawned to handle subprocess I/O.
+ * <p>
+ * Terminal mutation happens on the Ghostty worker thread. UI callbacks are posted back to the main
+ * thread.
  * <p>
  * The child process may be exited forcefully by using the {@link #finishIfRunning()} method.
  * <p>
- * NOTE: The terminal session may outlive the EmulatorView, so be careful with callbacks!
+ * NOTE: The terminal session may outlive the terminal view, so be careful with callbacks!
  */
 public final class TerminalSession extends TerminalOutput {
 
-    private static final int MSG_NEW_INPUT = 1;
     private static final int MSG_PROCESS_EXITED = 4;
+
+    public static final int GHOSTTY_PROGRESS_STATE_NONE = GhosttyNative.PROGRESS_STATE_NONE;
+    public static final int GHOSTTY_PROGRESS_STATE_SET = GhosttyNative.PROGRESS_STATE_SET;
+    public static final int GHOSTTY_PROGRESS_STATE_ERROR = GhosttyNative.PROGRESS_STATE_ERROR;
+    public static final int GHOSTTY_PROGRESS_STATE_INDETERMINATE = GhosttyNative.PROGRESS_STATE_INDETERMINATE;
+    public static final int GHOSTTY_PROGRESS_STATE_PAUSE = GhosttyNative.PROGRESS_STATE_PAUSE;
 
     public final String mHandle = UUID.randomUUID().toString();
 
-    TerminalEmulator mEmulator;
+    private GhosttyTerminalContent mGhosttyTerminalContent;
+    private GhosttySessionWorker mGhosttySessionWorker;
 
     /**
-     * A queue written to from a separate thread when the process outputs, and read by main thread to process by
-     * terminal emulator.
+     * A queue written to from a separate thread when the process outputs and read by the Ghostty worker.
      */
     final ByteQueue mProcessToTerminalIOQueue = new ByteQueue(64 * 1024);
-    /** Whether a {@link #MSG_NEW_INPUT} wakeup is already queued for the main thread. */
-    private final AtomicBoolean mNewInputMessagePending = new AtomicBoolean();
     /**
      * A queue written to from the main thread due to user interaction, and read by another thread which forwards by
      * writing to the {@link #mTerminalFileDescriptor}.
@@ -79,6 +87,33 @@ public final class TerminalSession extends TerminalOutput {
     private final String[] mEnv;
     private final Integer mTranscriptRows;
 
+    private boolean mAutoScrollDisabled;
+    final AtomicInteger mScrollCounter = new AtomicInteger(0);
+    volatile int mLastKnownGhosttyTranscriptRows;
+    volatile int mLastKnownActiveRows;
+    volatile int mGhosttyModeBits;
+    volatile boolean mGhosttyAlternateBufferActive;
+    volatile boolean mGhosttyReverseVideo;
+    volatile boolean mGhosttyCursorVisible;
+    volatile int mGhosttyCursorRow;
+    volatile int mGhosttyCursorCol;
+    volatile int mGhosttyCursorStyle;
+    volatile int mGhosttyProgressState = GHOSTTY_PROGRESS_STATE_NONE;
+    volatile int mGhosttyProgressValue = -1;
+    volatile long mGhosttyProgressGeneration;
+    volatile boolean mGhosttyCursorBlinkingEnabled;
+    volatile boolean mGhosttyCursorBlinkState = true;
+    volatile int mColumns;
+    volatile int mRows;
+    volatile int mCellWidthPixels;
+    volatile int mCellHeightPixels;
+    volatile long mGhosttyProtocolNotificationGeneration;
+    @Nullable
+    volatile String mGhosttyProtocolNotificationTitle;
+    @Nullable
+    volatile String mGhosttyProtocolNotificationBody;
+    @Nullable
+    private String mTitle;
 
     private static final String LOG_TAG = "TerminalSession";
 
@@ -97,38 +132,119 @@ public final class TerminalSession extends TerminalOutput {
      */
     public void updateTerminalSessionClient(TerminalSessionClient client) {
         mClient = client;
-
-        if (mEmulator != null)
-            mEmulator.updateTerminalSessionClient(client);
     }
 
-    /** Inform the attached pty of the new size and reflow or initialize the emulator. */
+    /** Inform the attached pty of the new size or initialize the Ghostty backend. */
     public void updateSize(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
-        if (mEmulator == null) {
-            initializeEmulator(columns, rows, cellWidthPixels, cellHeightPixels);
-        } else {
-            JNI.setPtyWindowSize(mTerminalFileDescriptor, rows, columns, cellWidthPixels, cellHeightPixels);
-            mEmulator.resize(columns, rows, cellWidthPixels, cellHeightPixels);
+        if (!hasActiveTerminalBackend()) {
+            GhosttyLog.info("Initializing terminal backend columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
+            initializeTerminalBackend(columns, rows, cellWidthPixels, cellHeightPixels);
+            return;
+        }
+
+        this.mColumns = columns;
+        this.mRows = rows;
+        this.mCellWidthPixels = cellWidthPixels;
+        this.mCellHeightPixels = cellHeightPixels;
+        this.mLastKnownActiveRows = rows;
+
+        JNI.setPtyWindowSize(mTerminalFileDescriptor, rows, columns, cellWidthPixels, cellHeightPixels);
+        if (mGhosttySessionWorker != null) {
+            GhosttyLog.debug("Enqueuing Ghostty resize pid=" + mShellPid + " columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
+            mGhosttySessionWorker.resize(columns, rows, cellWidthPixels, cellHeightPixels);
         }
     }
 
     /** The terminal title as set through escape sequences or null if none set. */
+    @Nullable
     public String getTitle() {
-        return (mEmulator == null) ? null : mEmulator.getTitle();
+        return mTitle;
+    }
+
+    public int getGhosttyProgressState() {
+        return mGhosttyProgressState;
+    }
+
+    public int getGhosttyProgressValue() {
+        return mGhosttyProgressValue;
+    }
+
+    public long getGhosttyProgressGeneration() {
+        return mGhosttyProgressGeneration;
+    }
+
+    public long getGhosttyProtocolNotificationGeneration() {
+        return mGhosttyProtocolNotificationGeneration;
+    }
+
+    @Nullable
+    public String getGhosttyProtocolNotificationTitle() {
+        return mGhosttyProtocolNotificationTitle;
+    }
+
+    @Nullable
+    public String getGhosttyProtocolNotificationBody() {
+        return mGhosttyProtocolNotificationBody;
     }
 
     /**
-     * Set the terminal emulator's window size and start terminal emulation.
+     * Set the terminal backend's window size and start terminal emulation.
      *
      * @param columns The number of columns in the terminal window.
      * @param rows    The number of rows in the terminal window.
      */
-    public void initializeEmulator(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
-        mEmulator = new TerminalEmulator(this, columns, rows, cellWidthPixels, cellHeightPixels, mTranscriptRows, mClient);
+    public void initializeTerminalBackend(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
+        if (!GhosttyNative.isLibraryLoaded()) {
+            String message = "Ghostty native library is not loaded";
+            mShellPid = -1;
+            mShellExitStatus = 1;
+            GhosttyLog.error(message + " for session " + mHandle);
+            Logger.logError(mClient, LOG_TAG, message);
+            throw new IllegalStateException(message);
+        }
+
+        GhosttyLog.info("initializeTerminalBackend columns=" + columns + " rows=" + rows + " transcriptRows=" + resolveTranscriptRows());
+
+        this.mColumns = columns;
+        this.mRows = rows;
+        this.mCellWidthPixels = cellWidthPixels;
+        this.mCellHeightPixels = cellHeightPixels;
+        this.mLastKnownActiveRows = rows;
+
+        try {
+            mGhosttyTerminalContent = new GhosttyTerminalContent(columns, rows, resolveTranscriptRows(), cellWidthPixels, cellHeightPixels);
+            mLastKnownGhosttyTranscriptRows = mGhosttyTerminalContent.getActiveTranscriptRows();
+            mLastKnownActiveRows = mGhosttyTerminalContent.getActiveRows();
+            mGhosttyModeBits = mGhosttyTerminalContent.getModeBits();
+            mGhosttyAlternateBufferActive = mGhosttyTerminalContent.isAlternateBufferActive();
+            mGhosttyReverseVideo = mGhosttyTerminalContent.isReverseVideo();
+            mGhosttyCursorVisible = mGhosttyTerminalContent.isCursorEnabled();
+            mGhosttyCursorRow = mGhosttyTerminalContent.getCursorRow();
+            mGhosttyCursorCol = mGhosttyTerminalContent.getCursorCol();
+            mGhosttyCursorStyle = mGhosttyTerminalContent.getCursorStyle();
+            mGhosttySessionWorker = new GhosttySessionWorker(this, mGhosttyTerminalContent, mProcessToTerminalIOQueue, mMainThreadHandler, cellWidthPixels, cellHeightPixels);
+            mGhosttySessionWorker.start();
+            GhosttyLog.info("Ghostty backend selected for session " + mHandle);
+        } catch (Throwable error) {
+            if (mGhosttyTerminalContent != null) {
+                try {
+                    mGhosttyTerminalContent.close();
+                } catch (Exception ignored) {
+                }
+                mGhosttyTerminalContent = null;
+            }
+            mGhosttySessionWorker = null;
+            mShellPid = -1;
+            mShellExitStatus = 1;
+            GhosttyLog.error("Ghostty backend creation failed for session " + mHandle, error);
+            Logger.logError(mClient, LOG_TAG, "Failed to initialize Ghostty backend: " + error.getMessage());
+            throw new IllegalStateException("Failed to initialize Ghostty backend", error);
+        }
 
         int[] processId = new int[1];
         mTerminalFileDescriptor = JNI.createSubprocess(mShellPath, mCwd, mArgs, mEnv, processId, rows, columns, cellWidthPixels, cellHeightPixels);
         mShellPid = processId[0];
+        GhosttyLog.info("Subprocess created session=" + mHandle + " pid=" + mShellPid + " fd=" + mTerminalFileDescriptor + " backend=ghostty");
         mClient.setTerminalShellPid(this, mShellPid);
 
         final FileDescriptor terminalFileDescriptorWrapped = wrapFileDescriptor(mTerminalFileDescriptor, mClient);
@@ -142,13 +258,8 @@ public final class TerminalSession extends TerminalOutput {
                         int read = termIn.read(buffer);
                         if (read == -1) return;
                         if (!mProcessToTerminalIOQueue.write(buffer, 0, read)) return;
-
-                        // Only send `MSG_NEW_INPUT` if not already sent.
-                        // `compareAndSet()` will return `false` if value is already `true`.
-                        if (mNewInputMessagePending.compareAndSet(false, true) &&
-                            !mMainThreadHandler.sendEmptyMessage(MSG_NEW_INPUT)) {
-                            // Reset if `sendEmptyMessage()` fails.
-                            mNewInputMessagePending.set(false);
+                        if (mGhosttySessionWorker != null) {
+                            mGhosttySessionWorker.onOutputAvailable();
                         }
                     }
                 } catch (Exception e) {
@@ -180,7 +291,15 @@ public final class TerminalSession extends TerminalOutput {
                 mMainThreadHandler.sendMessage(mMainThreadHandler.obtainMessage(MSG_PROCESS_EXITED, processExitCode));
             }
         }.start();
+    }
 
+    public boolean hasActiveTerminalBackend() {
+        return mGhosttyTerminalContent != null;
+    }
+
+    @Nullable
+    public TerminalContent getTerminalContent() {
+        return mGhosttyTerminalContent;
     }
 
     /** Write data to the shell process. */
@@ -192,7 +311,6 @@ public final class TerminalSession extends TerminalOutput {
     /** Write the Unicode code point to the terminal encoded in UTF-8. */
     public void writeCodePoint(boolean prependEscape, int codePoint) {
         if (codePoint > 1114111 || (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
-            // 1114111 (= 2**16 + 1024**2 - 1) is the highest code point, [0xD800,0xDFFF] is the surrogate range.
             throw new IllegalArgumentException("Invalid code point: " + codePoint);
         }
 
@@ -202,43 +320,185 @@ public final class TerminalSession extends TerminalOutput {
         if (codePoint <= /* 7 bits */0b1111111) {
             mUtf8InputBuffer[bufferPosition++] = (byte) codePoint;
         } else if (codePoint <= /* 11 bits */0b11111111111) {
-            /* 110xxxxx leading byte with leading 5 bits */
             mUtf8InputBuffer[bufferPosition++] = (byte) (0b11000000 | (codePoint >> 6));
-            /* 10xxxxxx continuation byte with following 6 bits */
             mUtf8InputBuffer[bufferPosition++] = (byte) (0b10000000 | (codePoint & 0b111111));
         } else if (codePoint <= /* 16 bits */0b1111111111111111) {
-            /* 1110xxxx leading byte with leading 4 bits */
             mUtf8InputBuffer[bufferPosition++] = (byte) (0b11100000 | (codePoint >> 12));
-            /* 10xxxxxx continuation byte with following 6 bits */
             mUtf8InputBuffer[bufferPosition++] = (byte) (0b10000000 | ((codePoint >> 6) & 0b111111));
-            /* 10xxxxxx continuation byte with following 6 bits */
             mUtf8InputBuffer[bufferPosition++] = (byte) (0b10000000 | (codePoint & 0b111111));
-        } else { /* We have checked codePoint <= 1114111 above, so we have max 21 bits = 0b111111111111111111111 */
-            /* 11110xxx leading byte with leading 3 bits */
+        } else {
             mUtf8InputBuffer[bufferPosition++] = (byte) (0b11110000 | (codePoint >> 18));
-            /* 10xxxxxx continuation byte with following 6 bits */
             mUtf8InputBuffer[bufferPosition++] = (byte) (0b10000000 | ((codePoint >> 12) & 0b111111));
-            /* 10xxxxxx continuation byte with following 6 bits */
             mUtf8InputBuffer[bufferPosition++] = (byte) (0b10000000 | ((codePoint >> 6) & 0b111111));
-            /* 10xxxxxx continuation byte with following 6 bits */
             mUtf8InputBuffer[bufferPosition++] = (byte) (0b10000000 | (codePoint & 0b111111));
         }
         write(mUtf8InputBuffer, 0, bufferPosition);
     }
 
-    public TerminalEmulator getEmulator() {
-        return mEmulator;
+    @Nullable
+    public String getSelectedText(int startColumn, int startRow, int endColumn, int endRow) {
+        return mGhosttyTerminalContent == null
+            ? null
+            : mGhosttyTerminalContent.getSelectedText(startColumn, startRow, endColumn, endRow);
     }
 
-    /** Notify the {@link #mClient} that the screen has changed. */
-    protected void notifyScreenUpdate() {
-        mClient.onTextChanged(this);
+    public int getActiveRows() {
+        return mGhosttyTerminalContent == null ? 0 : mLastKnownActiveRows;
     }
 
-    /** Reset state for terminal emulator state. */
+    public int getRows() {
+        return mRows;
+    }
+
+    public int getColumns() {
+        return mColumns;
+    }
+
+    public int getCellWidthPixels() {
+        return mCellWidthPixels;
+    }
+
+    public int getCellHeightPixels() {
+        return mCellHeightPixels;
+    }
+
+    public int getCursorRow() {
+        return mGhosttyCursorRow;
+    }
+
+    public int getCursorCol() {
+        return mGhosttyCursorCol;
+    }
+
+    public int getCursorStyle() {
+        return mGhosttyCursorStyle;
+    }
+
+    public boolean shouldCursorBeVisible() {
+        return mGhosttyCursorVisible && (!mGhosttyCursorBlinkingEnabled || mGhosttyCursorBlinkState);
+    }
+
+    public boolean isReverseVideo() {
+        return mGhosttyReverseVideo;
+    }
+
+    public boolean isMouseTrackingActive() {
+        return (mGhosttyModeBits & GhosttyNative.MODE_MOUSE_TRACKING) != 0;
+    }
+
+    public boolean isAlternateBufferActive() {
+        return mGhosttyAlternateBufferActive;
+    }
+
+    public boolean isCursorKeysApplicationMode() {
+        return (mGhosttyModeBits & GhosttyNative.MODE_CURSOR_KEYS_APPLICATION) != 0;
+    }
+
+    public boolean isKeypadApplicationMode() {
+        return (mGhosttyModeBits & GhosttyNative.MODE_KEYPAD_APPLICATION) != 0;
+    }
+
+    public boolean isBracketedPasteMode() {
+        return (mGhosttyModeBits & GhosttyNative.MODE_BRACKETED_PASTE) != 0;
+    }
+
+    public void sendGhosttyMouseEvent(GhosttyMouseEvent event) {
+        if (mGhosttySessionWorker == null) {
+            return;
+        }
+
+        mGhosttySessionWorker.sendMouseEvent(event);
+    }
+
+    public void paste(String text) {
+        if (text == null || mGhosttyTerminalContent == null) {
+            return;
+        }
+
+        text = text.replaceAll("(\u001B|[\u0080-\u009F])", "");
+        text = text.replaceAll("\r?\n", "\r");
+
+        boolean bracketedPasteMode = isBracketedPasteMode();
+        GhosttyLog.debug("paste textLength=" + text.length() + " bracketed=" + bracketedPasteMode);
+        if (bracketedPasteMode) write("\033[200~");
+        write(text);
+        if (bracketedPasteMode) write("\033[201~");
+    }
+
+    public void setCursorBlinkingEnabled(boolean cursorBlinkingEnabled) {
+        if (mGhosttyTerminalContent == null) {
+            return;
+        }
+
+        mGhosttyCursorBlinkingEnabled = cursorBlinkingEnabled;
+        mGhosttyTerminalContent.setCursorBlinkingEnabled(cursorBlinkingEnabled);
+    }
+
+    public void setCursorBlinkState(boolean cursorBlinkState) {
+        if (mGhosttyTerminalContent == null) {
+            return;
+        }
+
+        mGhosttyCursorBlinkState = cursorBlinkState;
+        mGhosttyTerminalContent.setCursorBlinkState(cursorBlinkState);
+    }
+
+    public boolean isCursorEnabled() {
+        return mGhosttyCursorVisible;
+    }
+
+    public void setGhosttyTopRow(int topRow) {
+        if (mGhosttySessionWorker != null) {
+            mGhosttySessionWorker.setTopRow(topRow);
+        }
+    }
+
+    public void requestGhosttyFullSnapshotRefresh() {
+        if (mGhosttySessionWorker != null) {
+            mGhosttySessionWorker.requestFullSnapshotRefresh();
+        }
+    }
+
+    public void reloadColorScheme() {
+        if (mGhosttySessionWorker != null) {
+            mGhosttySessionWorker.applyColorScheme(TerminalColors.COLOR_SCHEME.mDefaultColors);
+        }
+    }
+
+    void updateGhosttyProgressState(int state, int value, long generation) {
+        mGhosttyProgressState = state;
+        mGhosttyProgressValue = value;
+        mGhosttyProgressGeneration = generation;
+    }
+
+    void dispatchGhosttyProgressChanged(long expectedGeneration) {
+        if (mGhosttyProgressGeneration != expectedGeneration) {
+            return;
+        }
+
+        mClient.onTerminalProgressChanged(this);
+    }
+
+    void onTerminalProtocolNotification(@Nullable String title, @Nullable String body) {
+        mGhosttyProtocolNotificationTitle = title;
+        mGhosttyProtocolNotificationBody = body;
+        mGhosttyProtocolNotificationGeneration++;
+        mClient.onTerminalProtocolNotification(this, title, body);
+    }
+
+    /** Notify the {@link #mClient} that a new frame is ready to draw. */
+    protected void notifyFrameAvailable() {
+        mClient.onFrameAvailable(this);
+    }
+
+    /** Reset state for the active terminal backend. */
     public void reset() {
-        mEmulator.reset();
-        notifyScreenUpdate();
+        if (mGhosttySessionWorker == null) {
+            return;
+        }
+
+        GhosttyLog.debug("Resetting Ghostty session via worker " + mHandle);
+        mGhosttySessionWorker.reset();
     }
 
     /** Finish this terminal session by sending SIGKILL to the shell. */
@@ -254,12 +514,12 @@ public final class TerminalSession extends TerminalOutput {
 
     /** Cleanup resources when the process exits. */
     void cleanupResources(int exitStatus) {
+        GhosttyLog.info("Cleaning up session " + mHandle + " exitStatus=" + exitStatus + " pid=" + mShellPid);
         synchronized (this) {
             mShellPid = -1;
             mShellExitStatus = exitStatus;
         }
 
-        // Stop the reader and writer threads, and close the I/O streams
         mTerminalToProcessIOQueue.close();
         mProcessToTerminalIOQueue.close();
         JNI.close(mTerminalFileDescriptor);
@@ -267,7 +527,25 @@ public final class TerminalSession extends TerminalOutput {
 
     @Override
     public void titleChanged(String oldTitle, String newTitle) {
+        mTitle = newTitle;
         mClient.onTitleChanged(this);
+    }
+
+    public int getActiveTranscriptRows() {
+        return mGhosttyTerminalContent == null ? 0 : mLastKnownGhosttyTranscriptRows;
+    }
+
+    @Nullable
+    public FrameDelta getGhosttyPublishedFrameDelta() {
+        return mGhosttySessionWorker == null ? null : mGhosttySessionWorker.getPublishedFrameDelta();
+    }
+
+    public boolean isGhosttyCursorBlinkingEnabled() {
+        return mGhosttySessionWorker != null && mGhosttyCursorBlinkingEnabled;
+    }
+
+    public boolean getGhosttyCursorBlinkState() {
+        return mGhosttySessionWorker == null || mGhosttyCursorBlinkState;
     }
 
     public synchronized boolean isRunning() {
@@ -324,6 +602,51 @@ public final class TerminalSession extends TerminalOutput {
         return null;
     }
 
+    public boolean isAutoScrollDisabled() {
+        return mGhosttyTerminalContent != null && mAutoScrollDisabled;
+    }
+
+    public void toggleAutoScrollDisabled() {
+        if (mGhosttyTerminalContent != null) {
+            mAutoScrollDisabled = !mAutoScrollDisabled;
+        }
+    }
+
+    public int getScrollCounter() {
+        return mGhosttySessionWorker == null ? 0 : mScrollCounter.get();
+    }
+
+    public void clearScrollCounter() {
+        if (mGhosttySessionWorker != null) {
+            mScrollCounter.set(0);
+        }
+    }
+
+    public int getBackgroundColor() {
+        FrameDelta frameDelta = getGhosttyPublishedFrameDelta();
+        if (frameDelta != null) {
+            return frameDelta.getTransportSnapshot().getPaletteColor(TextStyle.COLOR_INDEX_BACKGROUND);
+        }
+        return TerminalColors.COLOR_SCHEME.mDefaultColors[TextStyle.COLOR_INDEX_BACKGROUND];
+    }
+
+    static int resolveTranscriptRows(@Nullable Integer transcriptRows) {
+        if (transcriptRows == null) {
+            return TerminalConstants.DEFAULT_TERMINAL_TRANSCRIPT_ROWS;
+        }
+        if (transcriptRows < TerminalConstants.TERMINAL_TRANSCRIPT_ROWS_MIN) {
+            return TerminalConstants.DEFAULT_TERMINAL_TRANSCRIPT_ROWS;
+        }
+        if (transcriptRows > TerminalConstants.TERMINAL_TRANSCRIPT_ROWS_MAX) {
+            return TerminalConstants.DEFAULT_TERMINAL_TRANSCRIPT_ROWS;
+        }
+        return transcriptRows;
+    }
+
+    private int resolveTranscriptRows() {
+        return resolveTranscriptRows(mTranscriptRows);
+    }
+
     private static FileDescriptor wrapFileDescriptor(int fileDescriptor, TerminalSessionClient client) {
         FileDescriptor result = new FileDescriptor();
         try {
@@ -331,7 +654,6 @@ public final class TerminalSession extends TerminalOutput {
             try {
                 descriptorField = FileDescriptor.class.getDeclaredField("descriptor");
             } catch (NoSuchFieldException e) {
-                // For desktop java:
                 descriptorField = FileDescriptor.class.getDeclaredField("fd");
             }
             descriptorField.setAccessible(true);
@@ -346,40 +668,31 @@ public final class TerminalSession extends TerminalOutput {
     @SuppressLint("HandlerLeak")
     class MainThreadHandler extends Handler {
 
-        final byte[] mReceiveBuffer = new byte[64 * 1024];
-
         @Override
         public void handleMessage(Message msg) {
-            // Reset before reading so input written concurrently after the queue is drained
-            // can schedule the next wakeup and only one `MSG_NEW_INPUT` remains queued at a time.
-            if (msg.what == MSG_NEW_INPUT) mNewInputMessagePending.set(false);
-
-            int bytesRead = mProcessToTerminalIOQueue.read(mReceiveBuffer, false);
-            if (bytesRead > 0) {
-                mEmulator.append(mReceiveBuffer, bytesRead);
-                notifyScreenUpdate();
+            if (msg.what != MSG_PROCESS_EXITED) {
+                return;
             }
 
-            if (msg.what == MSG_PROCESS_EXITED) {
-                int exitCode = (Integer) msg.obj;
-                cleanupResources(exitCode);
+            int exitCode = (Integer) msg.obj;
+            GhosttyLog.info("Process exited for session " + mHandle + " exitCode=" + exitCode);
+            cleanupResources(exitCode);
 
-                String exitDescription = "\r\n[Process completed";
-                if (exitCode > 0) {
-                    // Non-zero process exit.
-                    exitDescription += " (code " + exitCode + ")";
-                } else if (exitCode < 0) {
-                    // Negated signal.
-                    exitDescription += " (signal " + (-exitCode) + ")";
-                }
-                exitDescription += " - press Enter]";
-
-                byte[] bytesToWrite = exitDescription.getBytes(StandardCharsets.UTF_8);
-                mEmulator.append(bytesToWrite, bytesToWrite.length);
-                notifyScreenUpdate();
-
-                mClient.onSessionFinished(TerminalSession.this);
+            String exitDescription = "\r\n[Process completed";
+            if (exitCode > 0) {
+                exitDescription += " (code " + exitCode + ")";
+            } else if (exitCode < 0) {
+                exitDescription += " (signal " + (-exitCode) + ")";
             }
+            exitDescription += " - press Enter]";
+
+            byte[] bytesToWrite = exitDescription.getBytes(StandardCharsets.UTF_8);
+            if (mGhosttySessionWorker != null) {
+                mGhosttySessionWorker.onOutputAvailable();
+                mGhosttySessionWorker.appendDirect(bytesToWrite);
+            }
+
+            mClient.onSessionFinished(TerminalSession.this);
         }
 
     }

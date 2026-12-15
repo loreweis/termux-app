@@ -37,3 +37,8 @@ local.properties
 .swp
 ehthumbs.db
 Thumbs.db
+
+# Zig (libghostty native build)
+.zig-cache/
+zig-out/
+zig-pkg/

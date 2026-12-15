@@ -17,6 +17,10 @@ final class ByteQueue {
         notify();
     }
 
+    public synchronized int available() {
+        return mStoredBytes;
+    }
+
     public synchronized int read(byte[] buffer, boolean block) {
         while (mStoredBytes == 0 && mOpen) {
             if (block) {
@@ -29,7 +33,7 @@ final class ByteQueue {
                 return 0;
             }
         }
-        if (!mOpen) return -1;
+        if (mStoredBytes == 0 && !mOpen) return -1;
 
         int totalRead = 0;
         int bufferLength = mBuffer.length;

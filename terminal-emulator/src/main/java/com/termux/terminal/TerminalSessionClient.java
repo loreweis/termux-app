@@ -12,6 +12,8 @@ public interface TerminalSessionClient {
 
     void onTextChanged(@NonNull TerminalSession changedSession);
 
+    void onFrameAvailable(@NonNull TerminalSession changedSession);
+
     void onTitleChanged(@NonNull TerminalSession changedSession);
 
     void onSessionFinished(@NonNull TerminalSession finishedSession);
@@ -23,6 +25,10 @@ public interface TerminalSessionClient {
     void onBell(@NonNull TerminalSession session);
 
     void onColorsChanged(@NonNull TerminalSession session);
+
+    void onTerminalProtocolNotification(@NonNull TerminalSession session, @Nullable String title, @Nullable String body);
+
+    void onTerminalProgressChanged(@NonNull TerminalSession session);
 
     void onTerminalCursorStateChange(boolean state);
 
@@ -47,9 +53,5 @@ public interface TerminalSessionClient {
     void logStackTraceWithMessage(String tag, String message, Exception e);
 
     void logStackTrace(String tag, Exception e);
-
-    boolean hasLogLevelDebug();
-
-    boolean hasLogLevelVerbose();
 
 }

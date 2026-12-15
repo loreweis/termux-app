@@ -45,6 +45,11 @@ jobs:
           grep -Fq "abiFilters 'arm64-v8a'" terminal-emulator/build.gradle || { echo "::error::terminal-emulator ABI filter must be arm64-v8a only"; exit 1; }
           grep -q 'enableV2Signing true' app/build.gradle || { echo "::error::v2 signing must be enabled"; exit 1; }
           grep -q 'enableV3Signing true' app/build.gradle || { echo "::error::v3 signing must be enabled"; exit 1; }
+          test -f terminal-emulator/src/main/zig/build.zig || { echo "::error::libghostty Zig build.zig is missing"; exit 1; }
+          test -f terminal-emulator/src/main/zig/build.zig.zon || { echo "::error::libghostty build.zig.zon is missing"; exit 1; }
+          test -f terminal-emulator/src/main/zig/src/jni_exports.zig || { echo "::error::libghostty jni_exports.zig is missing"; exit 1; }
+          test -f terminal-emulator/src/main/zig/src/termux_ghostty.zig || { echo "::error::libghostty termux_ghostty.zig is missing"; exit 1; }
+          grep -q 'ghostty' terminal-emulator/src/main/zig/build.zig.zon || { echo "::error::libghostty dependency is missing from build.zig.zon"; exit 1; }
 
           if [ -n "${KEYSTORE_BASE64}" ]; then
             echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
@@ -74,6 +79,55 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Resolve Android NDK (fail fast)
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          NDK_VERSION="$(grep -E '^ndkVersion=' gradle.properties | cut -d= -f2 | tr -d '[:space:]')"
+          NDK_DIR="$ANDROID_SDK/ndk/$NDK_VERSION"
+          if [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR="$(ls -d "$ANDROID_SDK"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          test -n "$NDK_DIR" && test -d "$NDK_DIR" || { echo "::error::Android NDK not found under $ANDROID_SDK/ndk"; exit 1; }
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "Using Android NDK: $NDK_DIR"
+
+      - name: Cache Zig 0.15.2 toolchain
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/zig-0.15.2
+          key: zig-toolchain-0.15.2-${{ runner.os }}
+
+      - name: Install Zig 0.15.2 (libghostty build)
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIG_DIR="$HOME/.local/zig-0.15.2"
+          if [ ! -x "$ZIG_DIR/zig" ]; then
+            rm -rf "$ZIG_DIR"
+            mkdir -p "$ZIG_DIR"
+            curl -fsSL "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz" -o "$RUNNER_TEMP/zig.tar.xz"
+            echo "02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+            tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$ZIG_DIR" --strip-components=1
+          fi
+          echo "$ZIG_DIR" >> "$GITHUB_PATH"
+          echo "ZIG_EXECUTABLE=$ZIG_DIR/zig" >> "$GITHUB_ENV"
+          "$ZIG_DIR/zig" version
+
+      - name: Cache Zig build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/zig
+            terminal-emulator/src/main/zig/.zig-cache
+            terminal-emulator/src/main/zig/zig-pkg
+          key: zig-build-${{ runner.os }}-${{ hashFiles('terminal-emulator/src/main/zig/build.zig', 'terminal-emulator/src/main/zig/build.zig.zon', 'terminal-emulator/src/main/zig/src/**') }}
+          restore-keys: |
+            zig-build-${{ runner.os }}-
 
       - name: Validate signing key (fail fast)
         timeout-minutes: 1
@@ -137,7 +191,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew :app:compileReleaseKotlin :app:compileReleaseJavaWithJavac \
+          ./gradlew :terminal-emulator:buildTermuxGhosttyReleaseJni \
+            :app:compileReleaseKotlin :app:compileReleaseJavaWithJavac \
             --build-cache --console=plain --stacktrace
 
       - name: Assemble signed release APK
@@ -176,6 +231,8 @@ jobs:
             exit 1
           fi
           echo "$LIBS" | grep -q '^lib/arm64-v8a/libtermux-bootstrap.so$' || { echo "::error::libtermux-bootstrap.so is missing"; exit 1; }
+          echo "$LIBS" | grep -q '^lib/arm64-v8a/libtermux-ghostty.so$' || { echo "::error::libtermux-ghostty.so (libghostty backend) is missing"; exit 1; }
+          echo "$LIBS" | grep -q '^lib/arm64-v8a/libtermux.so$' || { echo "::error::libtermux.so (PTY JNI) is missing"; exit 1; }
 
           mkdir -p dist
           cp "$APK" dist/termux-compose-arm64-v8a.apk
@@ -195,6 +252,7 @@ jobs:
           - ABI: arm64-v8a only
           - Min Android: 7.0 (API 24)
           - Signing: APK Signature Scheme v2 + v3
+          - Backend: libghostty-vt (Zig) with libtermux-ghostty.so
           - Version: ${APP_VERSION_NAME}
 
           This is a mutable release: the APK asset is replaced on every successful build of the \`compose\` branch."

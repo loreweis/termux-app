@@ -17,6 +17,10 @@ public class TermuxTerminalSessionClientBase implements TerminalSessionClient {
     }
 
     @Override
+    public void onFrameAvailable(@NonNull TerminalSession changedSession) {
+    }
+
+    @Override
     public void onTitleChanged(@NonNull TerminalSession updatedSession) {
     }
 
@@ -38,6 +42,14 @@ public class TermuxTerminalSessionClientBase implements TerminalSessionClient {
 
     @Override
     public void onColorsChanged(@NonNull TerminalSession changedSession) {
+    }
+
+    @Override
+    public void onTerminalProtocolNotification(@NonNull TerminalSession session, @Nullable String title, @Nullable String body) {
+    }
+
+    @Override
+    public void onTerminalProgressChanged(@NonNull TerminalSession session) {
     }
 
     @Override
@@ -89,16 +101,6 @@ public class TermuxTerminalSessionClientBase implements TerminalSessionClient {
     @Override
     public void logStackTrace(String tag, Exception e) {
         Logger.logStackTrace(tag, e);
-    }
-
-    @Override
-    public boolean hasLogLevelDebug() {
-        return Logger.getLogLevel() >= Logger.LOG_LEVEL_DEBUG;
-    }
-
-    @Override
-    public boolean hasLogLevelVerbose() {
-        return Logger.getLogLevel() >= Logger.LOG_LEVEL_VERBOSE;
     }
 
 }

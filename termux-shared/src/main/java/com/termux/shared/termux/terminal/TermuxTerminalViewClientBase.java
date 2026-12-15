@@ -1,11 +1,17 @@
 package com.termux.shared.termux.terminal;
 
+import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 
+import androidx.annotation.Nullable;
+
 import com.termux.shared.logger.Logger;
+import com.termux.shared.termux.settings.properties.TermuxSharedProperties;
 import com.termux.terminal.TerminalSession;
+import com.termux.view.TerminalView;
 import com.termux.view.TerminalViewClient;
+import com.termux.view.TerminalViewLinkLayout;
 
 public class TermuxTerminalViewClientBase implements TerminalViewClient {
 
@@ -31,6 +37,36 @@ public class TermuxTerminalViewClientBase implements TerminalViewClient {
 
     public boolean shouldUseCtrlSpaceWorkaround() {
         return false;
+    }
+
+    @Override
+    public boolean shouldOpenTerminalTranscriptURLOnClick() {
+        return false;
+    }
+
+    @Nullable
+    @Override
+    public String getTerminalTranscriptUrlOnTap(MotionEvent e) {
+        return null;
+    }
+
+    @Nullable
+    protected final String getTerminalTranscriptUrlOnTap(MotionEvent e, @Nullable TerminalSession session,
+                                                         TerminalView terminalView,
+                                                         TermuxSharedProperties properties) {
+        if (session == null || !session.hasActiveTerminalBackend()) return null;
+        if (!properties.shouldOpenTerminalTranscriptURLOnClick()) return null;
+        if (terminalView.isSelectingText()) return null;
+
+        boolean touchTapWhileMouseTracking = session.isMouseTrackingActive()
+            && !e.isFromSource(InputDevice.SOURCE_MOUSE);
+        if (touchTapWhileMouseTracking
+            && !properties.shouldOpenTerminalTranscriptURLOnClickWhenMouseTrackingActive()) {
+            return null;
+        }
+
+        TerminalViewLinkLayout.LinkHit hit = terminalView.getVisibleLinkHit(e);
+        return hit == null ? null : hit.getUrl();
     }
 
     @Override
@@ -85,7 +121,11 @@ public class TermuxTerminalViewClientBase implements TerminalViewClient {
     }
 
     @Override
-    public void onEmulatorSet() {
+    public void onSoftKeyboardDismissed() {
+    }
+
+    @Override
+    public void onTerminalReady() {
 
     }
 
