@@ -223,10 +223,27 @@ final class GhosttySessionWorker extends Thread {
 
     private void appendToNative(byte[] buffer, int offset, int length) {
         int previousTranscriptRows = mSession.mLastKnownGhosttyTranscriptRows;
+        int previousTopRow = mCurrentTopRow;
         int appendResult = mContent.append(buffer, offset, length);
         updateCachedState();
-        if (mSession.mLastKnownGhosttyTranscriptRows > previousTranscriptRows) {
-            mSession.mScrollCounter.addAndGet(mSession.mLastKnownGhosttyTranscriptRows - previousTranscriptRows);
+        int transcriptRowDelta = mSession.mLastKnownGhosttyTranscriptRows - previousTranscriptRows;
+        if (transcriptRowDelta > 0) {
+            mSession.mScrollCounter.addAndGet(transcriptRowDelta);
+            if (previousTopRow != 0) {
+                // The user is reading scrollback. Anchor the viewport to the same content in the
+                // very same worker pass that produces the frame. If we let this frame be published
+                // first and only then correct the viewport, the UI renders the shifted frame and
+                // immediately jumps back, which looks like the screen flickering up and down on
+                // every new output while scrolled back.
+                int anchoredTopRow = mContent.setViewportTopRow(previousTopRow - transcriptRowDelta);
+                if (anchoredTopRow != mCurrentTopRow) {
+                    mCurrentTopRow = anchoredTopRow;
+                    synchronized (this) {
+                        mPendingTopRow = anchoredTopRow;
+                    }
+                    addPendingFrameReason(FrameDelta.REASON_VIEWPORT_SCROLL);
+                }
+            }
         }
 
         processAppendResult(appendResult);

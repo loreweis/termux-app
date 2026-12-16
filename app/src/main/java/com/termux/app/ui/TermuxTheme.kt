@@ -35,29 +35,37 @@ fun TermuxTerminalTheme(content: @Composable () -> Unit) {
     val darkTheme = isSystemInDarkTheme()
     val colors = if (darkTheme) {
         darkColorScheme(
-            primary = Color.White,
+            // Neutral palette: black terminal background with white/grey surfaces. The accents are
+            // kept muted so they read as Material You tonal colours instead of the old teal.
+            primary = Color(0xFFD0BCFF),
             onPrimary = Color.Black,
-            secondary = Color(0xFF80DEEA),
+            secondary = Color(0xFFB8C4D9),
             onSecondary = Color.Black,
+            tertiary = Color(0xFFC9C3DC),
+            onTertiary = Color.Black,
             background = Color.Black,
             onBackground = Color.White,
-            surface = Color.Black,
+            surface = Color(0xFF121212),
             onSurface = Color.White,
-            surfaceVariant = Color(0xFF222222),
-            onSurfaceVariant = Color.White
+            surfaceVariant = Color(0xFF2A2A2E),
+            onSurfaceVariant = Color(0xFFC8C5D0),
+            surfaceContainerHigh = Color(0xFF2A2A2E)
         )
     } else {
         lightColorScheme(
-            primary = Color.Black,
+            primary = Color(0xFF4F378B),
             onPrimary = Color.White,
-            secondary = Color(0xFF006064),
+            secondary = Color(0xFF4A5B75),
             onSecondary = Color.White,
+            tertiary = Color(0xFF5B5876),
+            onTertiary = Color.White,
             background = Color.White,
             onBackground = Color.Black,
-            surface = Color.White,
+            surface = Color(0xFFFCF8FF),
             onSurface = Color.Black,
-            surfaceVariant = Color(0xFFEEEEEE),
-            onSurfaceVariant = Color.Black
+            surfaceVariant = Color(0xFFE6E1EC),
+            onSurfaceVariant = Color(0xFF48454E),
+            surfaceContainerHigh = Color(0xFFECE6F0)
         )
     }
     MaterialTheme(colorScheme = colors, content = content)

@@ -186,28 +186,19 @@ private fun TerminalToolbar(
     val textFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(pagerState) {
-        // Release focus from the toolbar input as soon as the extra keys page becomes current, so
-        // typed keys go back to the terminal instead of staying "stuck" in the input.
+        // Same contract as the original Termux `TerminalToolbarViewPager.OnPageChangeListener`
+        // (`onPageSelected`): page 0 hands focus back to the terminal, page 1 hands it to the text
+        // input. Because the terminal view and the text field are both text editors for the IME,
+        // an already open keyboard simply keeps its state instead of closing and popping up again.
+        // Focus must also be moved as soon as the page changes, otherwise keys typed right after
+        // swiping back to the extra keys page still land in the toolbar input.
         snapshotFlow { pagerState.currentPage }.collect { page ->
             ui.toolbarPage = page
             if (page == 0) {
                 activity.getTerminalView().requestFocus()
-            }
-        }
-    }
-    LaunchedEffect(pagerState) {
-        // Only focus the text input once the swipe has settled. Requesting focus mid-swipe made the
-        // IME appear while the pager was still moving, which resized the window and made the swipe
-        // stutter instead of the smooth transition of the original Termux toolbar.
-        snapshotFlow { pagerState.settledPage }.collect { page ->
-            if (page == 1) {
+            } else {
                 runCatching { textFocusRequester.requestFocus() }
             }
-        }
-    }
-    LaunchedEffect(ui.toolbarPage) {
-        if (ui.toolbarPage != pagerState.currentPage && ui.toolbarPage in 0..1) {
-            pagerState.animateScrollToPage(ui.toolbarPage)
         }
     }
 

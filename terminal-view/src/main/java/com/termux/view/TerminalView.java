@@ -24,7 +24,6 @@ import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.ViewTreeObserver;
 import android.view.accessibility.AccessibilityManager;
 import android.view.autofill.AutofillManager;
@@ -531,6 +530,11 @@ public final class TerminalView extends View {
         if (mTopRow < -rowsInHistory) mTopRow = -rowsInHistory;
 
         int rowShift = mTermSession.getScrollCounter();
+        // The Ghostty worker anchors the viewport to the same content in the pass that appends
+        // output, so the top row attached to the frame is authoritative. Following it (instead of
+        // shifting mTopRow ourselves) avoids compensating twice and removes the up/down flicker
+        // seen when new output arrives while reading scrollback.
+        int frameTopRow = ghosttyFrameDelta != null ? ghosttyFrameDelta.getTopRow() : mTopRow;
 
         if (isSelectingText() || mTermSession.isAutoScrollDisabled()) {
 
@@ -547,15 +551,15 @@ public final class TerminalView extends View {
                 }
             } else {
                 skipScrolling = true;
-                mTopRow -= rowShift;
                 decrementYTextSelectionCursors(rowShift);
+                mTopRow = Math.max(-rowsInHistory, Math.min(0, frameTopRow));
             }
         } else if (mTopRow < 0) {
             // The user is reading scrollback. Keep the visible rows stable when new
             // output appends rows to the transcript instead of snapping back to the
             // bottom, like the Compose terminal view in termux-ghostty does.
             skipScrolling = true;
-            mTopRow = Math.max(-rowsInHistory, mTopRow - rowShift);
+            mTopRow = Math.max(-rowsInHistory, Math.min(0, frameTopRow));
         }
 
         if (!skipScrolling && mTopRow != 0) {
@@ -2077,9 +2081,10 @@ public final class TerminalView extends View {
 
     private void showFloatingToolbar() {
         if (isSelectingText()) {
-            int delay = ViewConfiguration.getDoubleTapTimeout();
             removeCallbacks(mShowFloatingToolbar);
-            postDelayed(mShowFloatingToolbar, delay);
+            // Show immediately, like the floating ActionMode toolbar did. The old
+            // double-tap-timeout delay made the menu lag noticeably behind the selection.
+            post(mShowFloatingToolbar);
         }
     }
 

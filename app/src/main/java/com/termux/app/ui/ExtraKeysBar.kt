@@ -95,8 +95,12 @@ fun ExtraKeysBar(
     ) {
         ExtraKeysColors(
             text = colorScheme.onSurfaceVariant,
-            pressedText = colorScheme.onSurface,
-            activeText = colorScheme.primary,
+            // A tap on a plain key only flashes the label for a moment, so the pressed colour must
+            // stand out from the idle one. TermuxTerminalTheme maps onSurface/onSurfaceVariant to
+            // the same white, which is why using onSurface here made taps look colourless.
+            pressedText = colorScheme.tertiary,
+            // Armed modifier/combo keys stay highlighted until used again.
+            activeText = colorScheme.secondary,
             popupBackground = colorScheme.surfaceVariant
         )
     }
