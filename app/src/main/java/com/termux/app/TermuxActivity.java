@@ -740,6 +740,15 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         return mUiState != null && mUiState.getToolbarTextFocused();
     }
 
+    /**
+     * Whether the toolbar text input page is the current toolbar page. Used to keep the soft
+     * keyboard visible while focus moves between the terminal view and the toolbar input, since
+     * {@link #isToolbarTextInputFocused()} can lag one frame behind the focus change.
+     */
+    public boolean isToolbarInputPageActive() {
+        return mUiState != null && mUiState.getToolbarPage() == 1;
+    }
+
     public TermuxTerminalExtraKeys getTermuxTerminalExtraKeys() {
         return mTermuxTerminalExtraKeys;
     }

@@ -623,7 +623,11 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             public void onFocusChange(View view, boolean hasFocus) {
                 // Force show soft keyboard if TerminalView or toolbar text input view has
                 // focus and close it if they don't
-                boolean textInputViewHasFocus = mActivity.isToolbarTextInputFocused();
+                // Include the active toolbar input page so the keyboard is not hidden during the
+                // hand-off between TerminalView and the toolbar input, which caused the keyboard to
+                // close and immediately pop back up ("flick") when swiping to the input page.
+                boolean textInputViewHasFocus = mActivity.isToolbarTextInputFocused()
+                    || mActivity.isToolbarInputPageActive();
 
                 if (hasFocus || textInputViewHasFocus) {
                     if (mShowSoftKeyboardIgnoreOnce) {
