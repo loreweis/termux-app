@@ -534,7 +534,13 @@ public final class TerminalView extends View {
         // output, so the top row attached to the frame is authoritative. Following it (instead of
         // shifting mTopRow ourselves) avoids compensating twice and removes the up/down flicker
         // seen when new output arrives while reading scrollback.
-        int frameTopRow = ghosttyFrameDelta != null ? ghosttyFrameDelta.getTopRow() : mTopRow;
+        //
+        // Only adopt the frame top row when rows were appended. Without that guard a frame that was
+        // already in flight while the user was scrolling would pull the viewport back.
+        int frameTopRow = mTopRow;
+        if (rowShift > 0 && ghosttyFrameDelta != null) {
+            frameTopRow = Math.max(-rowsInHistory, Math.min(0, ghosttyFrameDelta.getTopRow()));
+        }
 
         if (isSelectingText() || mTermSession.isAutoScrollDisabled()) {
 
@@ -552,14 +558,14 @@ public final class TerminalView extends View {
             } else {
                 skipScrolling = true;
                 decrementYTextSelectionCursors(rowShift);
-                mTopRow = Math.max(-rowsInHistory, Math.min(0, frameTopRow));
+                if (rowShift > 0) mTopRow = frameTopRow;
             }
         } else if (mTopRow < 0) {
             // The user is reading scrollback. Keep the visible rows stable when new
             // output appends rows to the transcript instead of snapping back to the
             // bottom, like the Compose terminal view in termux-ghostty does.
             skipScrolling = true;
-            mTopRow = Math.max(-rowsInHistory, Math.min(0, frameTopRow));
+            if (rowShift > 0) mTopRow = frameTopRow;
         }
 
         if (!skipScrolling && mTopRow != 0) {
