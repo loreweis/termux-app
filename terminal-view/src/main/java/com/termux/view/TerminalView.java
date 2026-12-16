@@ -1973,7 +1973,7 @@ public final class TerminalView extends View {
     }
 
     /** Called by {@link TextSelectionCursorController} when the selection state changes. */
-    void notifyTextSelectionActionsChanged(boolean visible) {
+    public void notifyTextSelectionActionsChanged(boolean visible) {
         TextSelectionMenuListener listener = mTextSelectionMenuListener;
         if (listener != null) {
             listener.onTextSelectionMenuVisibilityChanged(visible);
