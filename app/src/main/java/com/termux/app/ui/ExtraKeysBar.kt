@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,7 +30,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -45,12 +45,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import com.termux.shared.R as SharedR
 import com.termux.shared.termux.extrakeys.ExtraKeyButton
 import com.termux.shared.termux.extrakeys.ExtraKeysConstants
 import com.termux.shared.termux.extrakeys.ExtraKeysInfo
 import com.termux.shared.termux.extrakeys.SpecialButton
-import com.termux.shared.theme.ThemeUtils
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -63,9 +61,9 @@ private const val LONG_PRESS_REPEAT_DELAY = 80L
 
 private data class ExtraKeysColors(
     val text: Color,
+    val pressedText: Color,
     val activeText: Color,
-    val background: Color,
-    val activeBackground: Color
+    val popupBackground: Color
 )
 
 /**
@@ -89,38 +87,16 @@ fun ExtraKeysBar(
     val matrix = extraKeysInfo?.matrix ?: return
     if (matrix.isEmpty() || matrix[0].isEmpty()) return
 
-    val context = LocalContext.current
-
-    val colors = remember(context) {
+    val colors = remember(
+        MaterialTheme.colorScheme.onSurfaceVariant,
+        MaterialTheme.colorScheme.onSurface,
+        MaterialTheme.colorScheme.primary
+    ) {
         ExtraKeysColors(
-            text = Color(
-                ThemeUtils.getSystemAttrColor(
-                    context,
-                    SharedR.attr.extraKeysButtonTextColor,
-                    0xFFFFFFFF.toInt()
-                )
-            ),
-            activeText = Color(
-                ThemeUtils.getSystemAttrColor(
-                    context,
-                    SharedR.attr.extraKeysButtonActiveTextColor,
-                    0xFF80DEEA.toInt()
-                )
-            ),
-            background = Color(
-                ThemeUtils.getSystemAttrColor(
-                    context,
-                    SharedR.attr.extraKeysButtonBackgroundColor,
-                    0x00000000
-                )
-            ),
-            activeBackground = Color(
-                ThemeUtils.getSystemAttrColor(
-                    context,
-                    SharedR.attr.extraKeysButtonActiveBackgroundColor,
-                    0xFF7F7F7F.toInt()
-                )
-            )
+            text = MaterialTheme.colorScheme.onSurfaceVariant,
+            pressedText = MaterialTheme.colorScheme.onSurface,
+            activeText = MaterialTheme.colorScheme.primary,
+            popupBackground = MaterialTheme.colorScheme.surfaceVariant
         )
     }
 
@@ -209,9 +185,6 @@ private fun ExtraKeyButtonView(
     Box(
         modifier = modifier
             .onSizeChanged { buttonSize = it }
-            .background(
-                if (pressed || isActive) colors.activeBackground else colors.background
-            )
             .pointerInput(buttonInfo, isSpecial, isRepetitive, longPressTimeout, repeatDelay) {
                 coroutineScope {
                     awaitEachGesture {
@@ -288,7 +261,11 @@ private fun ExtraKeyButtonView(
     ) {
         Text(
             text = display,
-            color = if (isActive) colors.activeText else colors.text,
+            color = when {
+                isActive -> colors.activeText
+                pressed -> colors.pressedText
+                else -> colors.text
+            },
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
@@ -309,7 +286,7 @@ private fun ExtraKeyButtonView(
                             width = with(density) { buttonSize.width.toDp() },
                             height = with(density) { buttonSize.height.toDp() }
                         )
-                        .background(colors.activeBackground),
+                        .background(colors.popupBackground),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(

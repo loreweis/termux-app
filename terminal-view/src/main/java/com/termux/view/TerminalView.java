@@ -17,7 +17,6 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.util.AttributeSet;
 import android.util.Log;
-import android.view.ActionMode;
 import android.view.HapticFeedbackConstants;
 import android.view.InputDevice;
 import android.view.KeyCharacterMap;
@@ -1962,11 +1961,54 @@ public final class TerminalView extends View {
         if (mTextSelectionCursorController != null) mTextSelectionCursorController.unsetStoredSelectedText();
     }
 
-    private ActionMode getTextSelectionActionMode() {
+    /** Optional listener notified when the floating text selection menu should show or hide. */
+    public interface TextSelectionMenuListener {
+        void onTextSelectionMenuVisibilityChanged(boolean visible);
+    }
+
+    @Nullable private TextSelectionMenuListener mTextSelectionMenuListener;
+
+    public void setTextSelectionMenuListener(@Nullable TextSelectionMenuListener listener) {
+        mTextSelectionMenuListener = listener;
+    }
+
+    /** Called by {@link TextSelectionCursorController} when the selection state changes. */
+    void notifyTextSelectionActionsChanged(boolean visible) {
+        TextSelectionMenuListener listener = mTextSelectionMenuListener;
+        if (listener != null) {
+            listener.onTextSelectionMenuVisibilityChanged(visible);
+        }
+    }
+
+    /** Perform a selection action (copy/paste/more) requested by the floating Compose menu. */
+    public void performTextSelectionAction(int action) {
         if (mTextSelectionCursorController != null) {
-            return mTextSelectionCursorController.getActionMode();
-        } else {
-            return null;
+            mTextSelectionCursorController.performSelectionAction(action);
+        }
+    }
+
+    /**
+     * Store the current selection and leave selection mode without opening the platform
+     * context menu, so the host can show its own floating "More" actions list.
+     */
+    public void storeTextSelectionAndStop() {
+        if (mTextSelectionCursorController != null) {
+            mTextSelectionCursorController.storeSelectionAndStop();
+        }
+    }
+
+    /** Whether the clipboard has content that can be pasted, for the floating selection menu. */
+    public boolean canPasteFromClipboard() {
+        return mTextSelectionCursorController != null && mTextSelectionCursorController.canPaste();
+    }
+
+    /**
+     * Get the window-space anchor rect (left, top, right, bottom) for the floating selection menu.
+     * Call only while {@link #isSelectingText()} is true.
+     */
+    public void getTextSelectionMenuAnchorRect(int[] out) {
+        if (mTextSelectionCursorController != null) {
+            mTextSelectionCursorController.getSelectionMenuAnchorRect(out);
         }
     }
 
@@ -2022,44 +2064,44 @@ public final class TerminalView extends View {
 
 
     /**
-     * Define functions required for long hold toolbar.
+     * Define functions required for the floating text selection menu.
      */
     private final Runnable mShowFloatingToolbar = new Runnable() {
-        @RequiresApi(api = Build.VERSION_CODES.M)
         @Override
         public void run() {
-            if (getTextSelectionActionMode() != null) {
-                getTextSelectionActionMode().hide(0);  // hide off.
+            if (isSelectingText()) {
+                notifyTextSelectionActionsChanged(true);
             }
         }
     };
 
-    @RequiresApi(api = Build.VERSION_CODES.M)
     private void showFloatingToolbar() {
-        if (getTextSelectionActionMode() != null) {
+        if (isSelectingText()) {
             int delay = ViewConfiguration.getDoubleTapTimeout();
+            removeCallbacks(mShowFloatingToolbar);
             postDelayed(mShowFloatingToolbar, delay);
         }
     }
 
-    @RequiresApi(api = Build.VERSION_CODES.M)
     void hideFloatingToolbar() {
-        if (getTextSelectionActionMode() != null) {
+        if (isSelectingText()) {
             removeCallbacks(mShowFloatingToolbar);
-            getTextSelectionActionMode().hide(-1);
+            notifyTextSelectionActionsChanged(false);
         }
     }
 
     public void updateFloatingToolbarVisibility(MotionEvent event) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && getTextSelectionActionMode() != null) {
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_MOVE:
-                    hideFloatingToolbar();
-                    break;
-                case MotionEvent.ACTION_UP:  // fall through
-                case MotionEvent.ACTION_CANCEL:
-                    showFloatingToolbar();
-            }
+        if (!isSelectingText()) {
+            return;
+        }
+
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_MOVE:
+                hideFloatingToolbar();
+                break;
+            case MotionEvent.ACTION_UP:  // fall through
+            case MotionEvent.ACTION_CANCEL:
+                showFloatingToolbar();
         }
     }
 

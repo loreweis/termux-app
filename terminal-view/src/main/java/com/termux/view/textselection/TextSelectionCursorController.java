@@ -2,20 +2,13 @@ package com.termux.view.textselection;
 
 import android.content.ClipboardManager;
 import android.content.Context;
-import android.graphics.Rect;
-import android.os.Build;
 import android.text.TextUtils;
-import android.view.ActionMode;
-import android.view.Menu;
-import android.view.MenuItem;
 import android.view.MotionEvent;
-import android.view.View;
 
 import androidx.annotation.Nullable;
 
 import com.termux.terminal.TerminalContent;
 import com.termux.terminal.WcWidth;
-import com.termux.view.R;
 import com.termux.view.TerminalView;
 
 public class TextSelectionCursorController implements CursorController {
@@ -26,20 +19,17 @@ public class TextSelectionCursorController implements CursorController {
     private boolean mIsSelectingText = false;
     private long mShowStartTime = System.currentTimeMillis();
 
-    private final int mHandleHeight;
     private int mSelX1 = -1, mSelX2 = -1, mSelY1 = -1, mSelY2 = -1;
 
-    private ActionMode mActionMode;
-    public final int ACTION_COPY = 1;
-    public final int ACTION_PASTE = 2;
-    public final int ACTION_MORE = 3;
+    /** Ids used by the floating Compose selection menu. */
+    public static final int ACTION_COPY = 1;
+    public static final int ACTION_PASTE = 2;
+    public static final int ACTION_MORE = 3;
 
     public TextSelectionCursorController(TerminalView terminalView) {
         this.terminalView = terminalView;
         mStartHandle = new TextSelectionHandleView(terminalView, this, TextSelectionHandleView.LEFT);
         mEndHandle = new TextSelectionHandleView(terminalView, this, TextSelectionHandleView.RIGHT);
-
-        mHandleHeight = Math.max(mStartHandle.getHandleHeight(), mEndHandle.getHandleHeight());
     }
 
     @Override
@@ -48,9 +38,9 @@ public class TextSelectionCursorController implements CursorController {
         mStartHandle.positionAtCursor(mSelX1, mSelY1, true);
         mEndHandle.positionAtCursor(mSelX2 + 1, mSelY2, true);
 
-        setActionModeCallBacks();
         mShowStartTime = System.currentTimeMillis();
         mIsSelectingText = true;
+        terminalView.notifyTextSelectionActionsChanged(true);
     }
 
     @Override
@@ -67,13 +57,9 @@ public class TextSelectionCursorController implements CursorController {
         mStartHandle.hide();
         mEndHandle.hide();
 
-        if (mActionMode != null) {
-            // This will hide the TextSelectionCursorController
-            mActionMode.finish();
-        }
-
         mSelX1 = mSelY1 = mSelX2 = mSelY2 = -1;
         mIsSelectingText = false;
+        terminalView.notifyTextSelectionActionsChanged(false);
 
         return true;
     }
@@ -85,9 +71,7 @@ public class TextSelectionCursorController implements CursorController {
         mStartHandle.positionAtCursor(mSelX1, mSelY1, false);
         mEndHandle.positionAtCursor(mSelX2 + 1, mSelY2, false);
 
-        if (mActionMode != null) {
-            mActionMode.invalidate();
-        }
+        terminalView.notifyTextSelectionActionsChanged(true);
     }
 
     public void setInitialTextSelectionPosition(MotionEvent event) {
@@ -125,111 +109,91 @@ public class TextSelectionCursorController implements CursorController {
         return true;
     }
     
-    public void setActionModeCallBacks() {
-        final ActionMode.Callback callback = new ActionMode.Callback() {
-            @Override
-            public boolean onCreateActionMode(ActionMode mode, Menu menu) {
-                int show = MenuItem.SHOW_AS_ACTION_IF_ROOM | MenuItem.SHOW_AS_ACTION_WITH_TEXT;
-
-                ClipboardManager clipboard = (ClipboardManager) terminalView.getContext().getSystemService(Context.CLIPBOARD_SERVICE);
-                menu.add(Menu.NONE, ACTION_COPY, Menu.NONE, R.string.copy_text).setShowAsAction(show);
-                menu.add(Menu.NONE, ACTION_PASTE, Menu.NONE, R.string.paste_text).setEnabled(clipboard != null && clipboard.hasPrimaryClip()).setShowAsAction(show);
-                menu.add(Menu.NONE, ACTION_MORE, Menu.NONE, R.string.text_selection_more);
-                return true;
-            }
-
-            @Override
-            public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
-                return false;
-            }
-
-            @Override
-            public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
-                if (!isActive()) {
-                    // Fix issue where the dialog is pressed while being dismissed.
-                    return true;
-                }
-
-                switch (item.getItemId()) {
-                    case ACTION_COPY:
-                        String selectedText = getSelectedText();
-                        terminalView.mTermSession.onCopyTextToClipboard(selectedText);
-                        terminalView.stopTextSelectionMode();
-                        break;
-                    case ACTION_PASTE:
-                        terminalView.stopTextSelectionMode();
-                        terminalView.mTermSession.onPasteTextFromClipboard();
-                        break;
-                    case ACTION_MORE:
-                        // We first store the selected text in case TerminalViewClient needs the
-                        // selected text before MORE button was pressed since we are going to
-                        // stop selection mode
-                        mStoredSelectedText = getSelectedText();
-                        // The text selection needs to be stopped before showing context menu,
-                        // otherwise handles will show above popup
-                        terminalView.stopTextSelectionMode();
-                        terminalView.showContextMenu();
-                        break;
-                }
-
-                return true;
-            }
-
-            @Override
-            public void onDestroyActionMode(ActionMode mode) {
-            }
-
-        };
-
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-            mActionMode = terminalView.startActionMode(callback);
+    /**
+     * Perform a text selection action triggered from the floating Compose selection menu.
+     *
+     * @param action One of {@link #ACTION_COPY}, {@link #ACTION_PASTE} or {@link #ACTION_MORE}.
+     */
+    public void performSelectionAction(int action) {
+        if (!isActive()) {
+            // Fix issue where the dialog is pressed while being dismissed.
             return;
         }
 
-        //noinspection NewApi
-        mActionMode = terminalView.startActionMode(new ActionMode.Callback2() {
-            @Override
-            public boolean onCreateActionMode(ActionMode mode, Menu menu) {
-                return callback.onCreateActionMode(mode, menu);
-            }
+        switch (action) {
+            case ACTION_COPY:
+                String selectedText = getSelectedText();
+                terminalView.mTermSession.onCopyTextToClipboard(selectedText);
+                terminalView.stopTextSelectionMode();
+                break;
+            case ACTION_PASTE:
+                terminalView.stopTextSelectionMode();
+                terminalView.mTermSession.onPasteTextFromClipboard();
+                break;
+            case ACTION_MORE:
+                // We first store the selected text in case TerminalViewClient needs the
+                // selected text before MORE button was pressed since we are going to
+                // stop selection mode
+                mStoredSelectedText = getSelectedText();
+                // The text selection needs to be stopped before showing context menu,
+                // otherwise handles will show above popup
+                terminalView.stopTextSelectionMode();
+                break;
+        }
+    }
 
-            @Override
-            public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
-                return false;
-            }
+    /**
+     * Store the current selection and stop selection mode, so the caller can show its own
+     * floating "More" actions list instead of the platform context menu.
+     */
+    public void storeSelectionAndStop() {
+        if (!isActive()) return;
+        mStoredSelectedText = getSelectedText();
+        terminalView.stopTextSelectionMode();
+    }
 
-            @Override
-            public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
-                return callback.onActionItemClicked(mode, item);
-            }
+    /** Whether the clipboard currently holds a primary clip that can be pasted. */
+    public boolean canPaste() {
+        ClipboardManager clipboard = (ClipboardManager) terminalView.getContext()
+            .getSystemService(Context.CLIPBOARD_SERVICE);
+        return clipboard != null && clipboard.hasPrimaryClip();
+    }
 
-            @Override
-            public void onDestroyActionMode(ActionMode mode) {
-                // Ignore.
-            }
+    /**
+     * Fill [out] with the window-space rectangle relative to the terminal view that should be
+     * used to anchor the floating selection menu, mirroring the old floating ActionMode anchor.
+     */
+    public void getSelectionMenuAnchorRect(int[] out) {
+        // Translate absolute terminal rows into viewport rows so the menu tracks scrollback.
+        final int topRow = terminalView.getTopRow();
+        final int lineSpacing = terminalView.mRenderer.getFontLineSpacing();
+        int x1 = Math.round(mSelX1 * terminalView.mRenderer.getFontWidth());
+        int x2 = Math.round(mSelX2 * terminalView.mRenderer.getFontWidth());
+        int y1 = (mSelY1 - 1 - topRow) * lineSpacing;
+        int y2 = (mSelY2 + 1 - topRow) * lineSpacing;
 
-            @Override
-            public void onGetContentRect(ActionMode mode, View view, Rect outRect) {
-                int x1 = Math.round(mSelX1 * terminalView.mRenderer.getFontWidth());
-                int x2 = Math.round(mSelX2 * terminalView.mRenderer.getFontWidth());
-                int y1 = Math.round((mSelY1 - 1 - terminalView.getTopRow()) * terminalView.mRenderer.getFontLineSpacing());
-                int y2 = Math.round((mSelY2 + 1 - terminalView.getTopRow()) * terminalView.mRenderer.getFontLineSpacing());
+        if (x1 > x2) {
+            int tmp = x1;
+            x1 = x2;
+            x2 = tmp;
+        }
 
-                if (x1 > x2) {
-                    int tmp = x1;
-                    x1 = x2;
-                    x2 = tmp;
-                }
+        int[] location = new int[2];
+        terminalView.getLocationInWindow(location);
 
-                int terminalBottom = terminalView.getBottom();
-                int top = y1 + mHandleHeight;
-                int bottom = y2 + mHandleHeight;
-                if (top > terminalBottom) top = terminalBottom;
-                if (bottom > terminalBottom) bottom = terminalBottom;
+        int top = y1 + location[1];
+        int bottom = y2 + location[1];
+        int terminalTop = location[1];
+        int terminalBottom = terminalView.getBottom() + location[1];
+        if (top < terminalTop) top = terminalTop;
+        if (bottom < terminalTop) bottom = terminalTop;
+        if (top > terminalBottom) top = terminalBottom;
+        if (bottom > terminalBottom) bottom = terminalBottom;
 
-                outRect.set(x1, top, x2, bottom);
-            }
-        }, ActionMode.TYPE_FLOATING);
+        out[0] = location[0] + x1;
+        out[1] = top;
+        out[2] = location[0] + x2;
+        out[3] = bottom;
     }
 
     @Override
@@ -402,10 +366,6 @@ public class TextSelectionCursorController implements CursorController {
     /** Unset the selected text stored before "MORE" button was pressed on the context menu. */
     public void unsetStoredSelectedText() {
         mStoredSelectedText = null;
-    }
-
-    public ActionMode getActionMode() {
-        return mActionMode;
     }
 
     /**

@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,13 +28,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +54,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -65,7 +66,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -73,8 +77,12 @@ import androidx.compose.ui.window.DialogProperties
 import com.termux.R
 import com.termux.app.TermuxActivity
 import com.termux.shared.interact.ShareUtils
+import com.termux.shared.markdown.MarkdownUtils
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession
 import com.termux.terminal.TerminalSession
+import com.termux.view.textselection.TextSelectionCursorController
+import android.text.method.ScrollingMovementMethod
+import android.widget.TextView
 
 private data class TerminalLayout(
     val marginHorizontal: Int,
@@ -175,14 +183,17 @@ private fun TerminalToolbar(
     val textFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }.collect { page ->
+        // Use the target page instead of the settled page so the IME is requested while the
+        // swipe is still in progress. That removes the keyboard flicker that happened when focus
+        // was only requested after the pager had fully settled.
+        snapshotFlow { pagerState.targetPage }.collect { page ->
             ui.toolbarPage = page
-            if (page == 0) {
-                activity.getTerminalView().requestFocus()
-            } else {
+            if (page == 1) {
                 withFrameNanos { }
                 runCatching { textFocusRequester.requestFocus() }
             }
+            // Swiping back to the extra keys page intentionally keeps the text input focused so
+            // the soft keyboard stays open, matching the original Termux toolbar behaviour.
         }
     }
     LaunchedEffect(ui.toolbarPage) {
@@ -210,27 +221,78 @@ private fun TerminalToolbar(
                 )
             }
         } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 8.dp),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                BasicTextField(
-                    value = ui.toolbarText,
-                    onValueChange = { ui.toolbarText = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(textFocusRequester)
-                        .onFocusChanged { ui.toolbarTextFocused = it.isFocused },
-                    textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
-                    singleLine = true,
-                    cursorBrush = SolidColor(Color.White),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { sendToolbarInput(activity, ui) })
+            ToolbarTextInput(
+                activity = activity,
+                ui = ui,
+                focusRequester = textFocusRequester
+            )
+        }
+    }
+}
+
+/**
+ * Text input page of the terminal toolbar. Shows the typed command with a visible Material 3
+ * underline so the empty page never looks blank, and keeps the IME open while swiping between the
+ * extra keys and input pages.
+ */
+@Composable
+private fun ToolbarTextInput(
+    activity: TermuxActivity,
+    ui: TermuxUiState,
+    focusRequester: FocusRequester
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val focused = ui.toolbarTextFocused
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp),
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 32.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (ui.toolbarText.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.terminal_toolbar_text_input_hint),
+                    color = colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            BasicTextField(
+                value = ui.toolbarText,
+                onValueChange = { ui.toolbarText = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+                    .onFocusChanged { ui.toolbarTextFocused = it.isFocused },
+                textStyle = TextStyle(
+                    color = colorScheme.onSurface,
+                    fontSize = 16.sp
+                ),
+                singleLine = true,
+                cursorBrush = SolidColor(colorScheme.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { sendToolbarInput(activity, ui) })
+            )
         }
+        Spacer(Modifier.height(6.dp))
+        // Visible underline: thicker and primary-tinted while focused, dim otherwise.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(if (focused) 2.dp else 1.dp)
+                .background(
+                    if (focused) colorScheme.primary
+                    else colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                )
+        )
     }
 }
 
@@ -244,6 +306,203 @@ private fun sendToolbarInput(activity: TermuxActivity, ui: TermuxUiState) {
         activity.getTermuxTerminalSessionClient().removeFinishedSession(session)
     }
     ui.toolbarText = ""
+}
+
+/**
+ * Floating Material 3 copy/paste/more menu for the active terminal text selection. It replaces the
+ * platform ActionMode floating toolbar so it matches the other Compose floating dialogs.
+ */
+@Composable
+private fun SelectionActionsMenu(
+    activity: TermuxActivity,
+    ui: TermuxUiState,
+    dialog: TermuxDialog.SelectionActions
+) {
+    val density = LocalDensity.current
+    val metrics = activity.resources.displayMetrics
+    val horizontalMarginPx = with(density) { 8.dp.toPx() }.toInt()
+    val menuWidthPx = with(density) { 248.dp.toPx() }.toInt().coerceAtMost(
+        (metrics.widthPixels - horizontalMarginPx * 2).coerceAtLeast(1)
+    )
+
+    var menuSize by remember { mutableStateOf(IntSize.Zero) }
+
+    Dialog(
+        onDismissRequest = { ui.dismissSelectionActions() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            // The dialog window covers the whole screen, so make taps outside the menu dismiss it
+            // instead of being swallowed.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable { ui.dismissSelectionActions() }
+            )
+            val screenHeightPx = constraints.maxHeight
+            val anchorCenterX = (dialog.anchorLeft + dialog.anchorRight) / 2
+            val x = (anchorCenterX - menuWidthPx / 2).coerceIn(
+                horizontalMarginPx,
+                (metrics.widthPixels - menuWidthPx - horizontalMarginPx)
+                    .coerceAtLeast(horizontalMarginPx)
+            )
+
+            // Prefer placing the menu above the selection; fall back below when there is no room.
+            val maxY = (screenHeightPx - menuSize.height).coerceAtLeast(0)
+            val aboveY = dialog.anchorTop - menuSize.height
+            val y = if (aboveY >= 0) {
+                aboveY.coerceAtMost(maxY)
+            } else {
+                dialog.anchorBottom.coerceIn(0, maxY)
+            }
+
+            Surface(
+                modifier = Modifier
+                    .width(with(density) { menuWidthPx.toDp() })
+                    .offset { IntOffset(x, y) }
+                    .onSizeChanged { menuSize = it },
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 3.dp,
+                shadowElevation = 6.dp
+            ) {
+                Column {
+                    SelectionActionRow(
+                        label = stringResource(R.string.action_copy),
+                        onClick = {
+                            activity.onTextSelectionMenuActionSelected(
+                                TextSelectionCursorController.ACTION_COPY
+                            )
+                        }
+                    )
+                    SelectionActionRow(
+                        label = stringResource(R.string.action_paste),
+                        enabled = dialog.canPaste,
+                        onClick = {
+                            activity.onTextSelectionMenuActionSelected(
+                                TextSelectionCursorController.ACTION_PASTE
+                            )
+                        }
+                    )
+                    SelectionActionRow(
+                        label = stringResource(R.string.action_more),
+                        onClick = {
+                            activity.onTextSelectionMenuActionSelected(
+                                TextSelectionCursorController.ACTION_MORE
+                            )
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectionActionRow(
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true
+) {
+    Text(
+        text = label,
+        color = if (enabled) MaterialTheme.colorScheme.onSurface
+        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+        fontSize = 15.sp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    )
+}
+
+/**
+ * Material 3 floating list used by the "More" entry of the text selection actions menu. It replaces
+ * the platform context menu so every action opens in the same Compose dialog style.
+ */
+@Composable
+private fun MoreActionsMenu(
+    activity: TermuxActivity,
+    ui: TermuxUiState,
+    dialog: TermuxDialog.MoreActions
+) {
+    val session = activity.getCurrentSession()
+    val pid = session?.getPid() ?: -1
+    val items = remember(dialog, pid) {
+        buildList {
+            add(TermuxActivity.MORE_ACTION_SESSIONS to
+                activity.getString(R.string.action_sessions))
+            add(TermuxActivity.MORE_ACTION_SELECT_URL to
+                activity.getString(R.string.action_select_url))
+            add(TermuxActivity.MORE_ACTION_SHARE_TRANSCRIPT to
+                activity.getString(R.string.action_share_transcript))
+            if (dialog.hasSelectedText) {
+                add(TermuxActivity.MORE_ACTION_SHARE_SELECTED_TEXT to
+                    activity.getString(R.string.action_share_selected_text))
+            }
+            if (dialog.autoFillEnabled) {
+                add(TermuxActivity.MORE_ACTION_AUTOFILL_USERNAME to
+                    activity.getString(R.string.action_autofill_username))
+                add(TermuxActivity.MORE_ACTION_AUTOFILL_PASSWORD to
+                    activity.getString(R.string.action_autofill_password))
+            }
+            add(TermuxActivity.MORE_ACTION_RESET_TERMINAL to
+                activity.getString(R.string.action_reset_terminal))
+            add(TermuxActivity.MORE_ACTION_KILL_PROCESS to
+                activity.getString(R.string.action_kill_process, pid))
+            add(TermuxActivity.MORE_ACTION_STYLING to
+                activity.getString(R.string.action_style_terminal))
+            add(TermuxActivity.MORE_ACTION_TOGGLE_KEEP_SCREEN_ON to
+                activity.getString(R.string.action_toggle_keep_screen_on))
+            add(TermuxActivity.MORE_ACTION_HELP to
+                activity.getString(R.string.action_open_help))
+            add(TermuxActivity.MORE_ACTION_SETTINGS to
+                activity.getString(R.string.action_open_settings))
+            add(TermuxActivity.MORE_ACTION_REPORT to
+                activity.getString(R.string.action_report_issue))
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { ui.dismissDialog() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .clickable(onClick = { ui.dismissDialog() }),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = 380.dp)
+                    .fillMaxWidth(0.9f)
+                    .heightIn(max = 520.dp)
+                    .padding(horizontal = 16.dp, vertical = 24.dp)
+                    .clickable { },
+                shape = RoundedCornerShape(16.dp),
+                tonalElevation = 4.dp,
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                    items(items) { (id, label) ->
+                        Text(
+                            text = label,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 15.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    activity.onTextSelectionMoreActionSelected(id)
+                                }
+                                .padding(horizontal = 20.dp, vertical = 14.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -414,6 +673,8 @@ private fun SettingsDialog(ui: TermuxUiState) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .clickable(onClick = { ui.dismissDialog() })
                 .systemBarsPadding()
                 .imePadding()
                 .padding(16.dp),
@@ -421,12 +682,14 @@ private fun SettingsDialog(ui: TermuxUiState) {
         ) {
             Surface(
                 modifier = Modifier
-                    .widthIn(max = 560.dp)
+                    .widthIn(max = 520.dp)
                     .fillMaxWidth()
-                    .fillMaxHeight(0.85f),
+                    .fillMaxHeight(0.8f)
+                    // Swallow taps inside the sheet so only the backdrop closes the dialog.
+                    .clickable { },
                 shape = RoundedCornerShape(20.dp),
                 tonalElevation = 4.dp,
-                color = MaterialTheme.colorScheme.background
+                color = MaterialTheme.colorScheme.surface
             ) {
                 SettingsScreen(
                     onClose = { ui.dismissDialog() },
@@ -451,6 +714,8 @@ private fun ReportDialog(activity: TermuxActivity, ui: TermuxUiState, dialog: Te
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .clickable(onClick = close)
                 .systemBarsPadding()
                 .imePadding()
                 .padding(16.dp),
@@ -458,12 +723,13 @@ private fun ReportDialog(activity: TermuxActivity, ui: TermuxUiState, dialog: Te
         ) {
             Surface(
                 modifier = Modifier
-                    .widthIn(max = 560.dp)
+                    .widthIn(max = 520.dp)
                     .fillMaxWidth()
-                    .fillMaxHeight(0.85f),
+                    .fillMaxHeight(0.8f)
+                    .clickable { },
                 shape = RoundedCornerShape(20.dp),
                 tonalElevation = 4.dp,
-                color = MaterialTheme.colorScheme.background
+                color = MaterialTheme.colorScheme.surface
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     Row(
@@ -487,39 +753,25 @@ private fun ReportDialog(activity: TermuxActivity, ui: TermuxUiState, dialog: Te
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
                             .padding(16.dp)
                     ) {
-                        SelectionContainer {
-                            Text(
-                                text = dialog.markdown,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                    HorizontalDivider()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(onClick = {
-                            ShareUtils.copyTextToClipboard(activity, dialog.markdown, null)
-                        }) {
-                            Text(stringResource(R.string.action_copy))
-                        }
-                        TextButton(onClick = {
-                            ShareUtils.shareText(
-                                activity,
-                                dialog.title,
-                                dialog.markdown,
-                                activity.getString(com.termux.shared.R.string.title_report_text)
-                            )
-                        }) {
-                            Text(stringResource(R.string.action_share))
-                        }
+                        val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
+                        AndroidView(
+                            factory = { context ->
+                                TextView(context).apply {
+                                    setTextIsSelectable(true)
+                                    textSize = 12f
+                                    movementMethod = ScrollingMovementMethod()
+                                    isVerticalScrollBarEnabled = true
+                                    setTextColor(textColor)
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                            update = { view ->
+                                view.setTextColor(textColor)
+                                view.text = MarkdownUtils.getSpannedMarkdownText(activity, dialog.markdown)
+                            }
+                        )
                     }
                 }
             }
@@ -630,6 +882,10 @@ private fun TermuxDialogs(activity: TermuxActivity, ui: TermuxUiState) {
 
     when (dialog) {
         is TermuxDialog.SessionList -> SessionListDialog(activity, ui)
+
+        is TermuxDialog.SelectionActions -> SelectionActionsMenu(activity, ui, dialog)
+
+        is TermuxDialog.MoreActions -> MoreActionsMenu(activity, ui, dialog)
 
         is TermuxDialog.Settings -> SettingsDialog(ui)
 

@@ -49,6 +49,22 @@ sealed interface TermuxDialog {
         val markdown: String,
         val returnToSettings: Boolean = false
     ) : TermuxDialog
+
+    /** Floating MD3 copy/paste/more menu shown while the terminal text selection handles are active. */
+    data class SelectionActions(
+        val canPaste: Boolean,
+        /** Anchor rectangle in window coordinates (top-left, bottom-right). */
+        val anchorLeft: Int,
+        val anchorTop: Int,
+        val anchorRight: Int,
+        val anchorBottom: Int
+    ) : TermuxDialog
+
+    /** Floating MD3 "More" list shown after tapping More in the selection actions menu. */
+    data class MoreActions(
+        val hasSelectedText: Boolean,
+        val autoFillEnabled: Boolean
+    ) : TermuxDialog
 }
 
 /**
@@ -76,6 +92,50 @@ class TermuxUiState {
     var rootViewLoggingEnabled by mutableStateOf(false)
 
     var dialog by mutableStateOf<TermuxDialog?>(null)
+
+    /**
+     * Show or update the floating selection actions menu, or hide it when [anchor] is null.
+     */
+    @JvmOverloads
+    fun showSelectionActions(
+        canPaste: Boolean = true,
+        anchorLeft: Int = 0,
+        anchorTop: Int = 0,
+        anchorRight: Int = 0,
+        anchorBottom: Int = 0
+    ) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            dialog = TermuxDialog.SelectionActions(
+                canPaste,
+                anchorLeft,
+                anchorTop,
+                anchorRight,
+                anchorBottom
+            )
+        } else {
+            Handler(Looper.getMainLooper()).post {
+                showSelectionActions(canPaste, anchorLeft, anchorTop, anchorRight, anchorBottom)
+            }
+        }
+    }
+
+    fun isShowingSelectionActions(): Boolean = dialog is TermuxDialog.SelectionActions
+
+    fun dismissSelectionActions() {
+        runOnMain {
+            if (dialog is TermuxDialog.SelectionActions) dialog = null
+        }
+    }
+
+    /**
+     * Show the floating "More" action list. The caller must have stored the selected text before
+     * calling this, since the terminal text selection is stopped first.
+     */
+    fun showMoreActionsMenu(hasSelectedText: Boolean, autoFillEnabled: Boolean) {
+        runOnMain {
+            dialog = TermuxDialog.MoreActions(hasSelectedText, autoFillEnabled)
+        }
+    }
 
     fun notifySessionListUpdated() {
         if (Looper.myLooper() == Looper.getMainLooper()) {
