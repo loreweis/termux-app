@@ -1978,16 +1978,37 @@ public final class TerminalView extends View {
 
     @Nullable private TextSelectionMenuListener mTextSelectionMenuListener;
 
+    /** Set when the floating selection menu was explicitly dismissed for the current selection. */
+    private boolean mFloatingToolbarSuppressed;
+
     public void setTextSelectionMenuListener(@Nullable TextSelectionMenuListener listener) {
         mTextSelectionMenuListener = listener;
     }
 
     /** Called by {@link TextSelectionCursorController} when the selection state changes. */
     public void notifyTextSelectionActionsChanged(boolean visible) {
+        if (visible) {
+            // A new/changed selection always re-enables the menu, even if the previous menu was
+            // dismissed by tapping outside of it.
+            mFloatingToolbarSuppressed = false;
+        }
         TextSelectionMenuListener listener = mTextSelectionMenuListener;
         if (listener != null) {
             listener.onTextSelectionMenuVisibilityChanged(visible);
         }
+    }
+
+    /**
+     * Hide the floating menu for the rest of the current selection until the selection changes.
+     *
+     * <p>Tapping the empty screen dismisses the pill, but the same pointer gesture still produces
+     * an {@code ACTION_UP} inside this view, which used to immediately re-show the menu. That
+     * hide/show pair is what looked like the pill flickering.</p>
+     */
+    public void suppressFloatingTextSelectionMenu() {
+        mFloatingToolbarSuppressed = true;
+        removeCallbacks(mShowFloatingToolbar);
+        notifyTextSelectionActionsChanged(false);
     }
 
     /** Perform a selection action (copy/paste/more) requested by the floating Compose menu. */
@@ -2079,14 +2100,14 @@ public final class TerminalView extends View {
     private final Runnable mShowFloatingToolbar = new Runnable() {
         @Override
         public void run() {
-            if (isSelectingText()) {
+            if (isSelectingText() && !mFloatingToolbarSuppressed) {
                 notifyTextSelectionActionsChanged(true);
             }
         }
     };
 
     private void showFloatingToolbar() {
-        if (isSelectingText()) {
+        if (isSelectingText() && !mFloatingToolbarSuppressed) {
             removeCallbacks(mShowFloatingToolbar);
             // Show immediately, like the floating ActionMode toolbar did. The old
             // double-tap-timeout delay made the menu lag noticeably behind the selection.

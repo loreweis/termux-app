@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -323,7 +324,10 @@ private fun SelectionActionsMenu(
 
     Popup(
         popupPositionProvider = positionProvider,
-        onDismissRequest = { ui.dismissSelectionActions() },
+        // Route dismissal through the activity so the terminal view also suppresses the menu for
+        // the rest of the current selection. Otherwise the same tap's ACTION_UP re-shows the pill
+        // and it looks like the pill flickers instead of closing.
+        onDismissRequest = { activity.onSelectionActionsDismissed() },
         properties = PopupProperties(
             focusable = false,
             dismissOnClickOutside = true,
@@ -475,8 +479,8 @@ private fun MoreActionsMenu(
                 modifier = Modifier
                     .widthIn(max = 380.dp)
                     .fillMaxWidth(0.9f)
-                    .heightIn(max = 520.dp)
-                    .padding(horizontal = 16.dp, vertical = 24.dp)
+                    .heightIn(max = 640.dp)
+                    .padding(horizontal = 16.dp, vertical = 16.dp)
                     .clickable { },
                 shape = RoundedCornerShape(16.dp),
                 tonalElevation = 4.dp,
@@ -484,20 +488,63 @@ private fun MoreActionsMenu(
             ) {
                 LazyColumn(modifier = Modifier.fillMaxWidth()) {
                     items(items) { (id, label) ->
-                        Text(
-                            text = label,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 15.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    activity.onTextSelectionMoreActionSelected(id)
+                        if (id == TermuxActivity.MORE_ACTION_TOGGLE_KEEP_SCREEN_ON) {
+                            MoreActionRow(
+                                label = label,
+                                // Checkbox reflects the current keep-screen-on state.
+                                checked = dialog.keepScreenOn,
+                                onClick = {
+                                    activity.toggleKeepScreenOn()
+                                    ui.showMoreActionsMenu(
+                                        dialog.hasSelectedText,
+                                        dialog.autoFillEnabled,
+                                        activity.getTerminalView().getKeepScreenOn()
+                                    )
                                 }
-                                .padding(horizontal = 20.dp, vertical = 14.dp)
-                        )
+                            )
+                        } else {
+                            MoreActionRow(label = label) {
+                                activity.onTextSelectionMoreActionSelected(id)
+                            }
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Single row of the floating "More" list. Rows that represent a toggle show a Material 3 checkbox
+ * so their state is visible, matching the original Termux options menu checkable items.
+ */
+@Composable
+private fun MoreActionRow(
+    label: String,
+    checked: Boolean? = null,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontSize = 15.sp,
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 20.dp, end = 8.dp, top = 7.dp, bottom = 7.dp)
+        )
+        if (checked != null) {
+            Checkbox(
+                checked = checked,
+                // Row handles the click; a live checkbox would fire twice for one tap.
+                onCheckedChange = null,
+                modifier = Modifier.padding(end = 12.dp)
+            )
         }
     }
 }

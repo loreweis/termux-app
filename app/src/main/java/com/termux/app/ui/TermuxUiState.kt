@@ -63,7 +63,8 @@ sealed interface TermuxDialog {
     /** Floating MD3 "More" list shown after tapping More in the selection actions menu. */
     data class MoreActions(
         val hasSelectedText: Boolean,
-        val autoFillEnabled: Boolean
+        val autoFillEnabled: Boolean,
+        val keepScreenOn: Boolean
     ) : TermuxDialog
 }
 
@@ -131,9 +132,13 @@ class TermuxUiState {
      * Show the floating "More" action list. The caller must have stored the selected text before
      * calling this, since the terminal text selection is stopped first.
      */
-    fun showMoreActionsMenu(hasSelectedText: Boolean, autoFillEnabled: Boolean) {
+    fun showMoreActionsMenu(
+        hasSelectedText: Boolean,
+        autoFillEnabled: Boolean,
+        keepScreenOn: Boolean
+    ) {
         runOnMain {
-            dialog = TermuxDialog.MoreActions(hasSelectedText, autoFillEnabled)
+            dialog = TermuxDialog.MoreActions(hasSelectedText, autoFillEnabled, keepScreenOn)
         }
     }
 

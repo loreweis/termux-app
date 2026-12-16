@@ -59,6 +59,9 @@ private const val MAX_LONG_PRESS_DURATION = 3000L
 private const val FALLBACK_LONG_PRESS_DURATION = 400L
 private const val LONG_PRESS_REPEAT_DELAY = 80L
 
+/** How long the pressed tint stays visible after a quick tap so it is never skipped visually. */
+private const val KEY_PRESS_FLASH_MILLIS = 140L
+
 private data class ExtraKeysColors(
     val text: Color,
     val pressedText: Color,
@@ -95,12 +98,12 @@ fun ExtraKeysBar(
     ) {
         ExtraKeysColors(
             text = colorScheme.onSurfaceVariant,
-            // A tap on a plain key only flashes the label for a moment, so the pressed colour must
-            // stand out from the idle one. TermuxTerminalTheme maps onSurface/onSurfaceVariant to
-            // the same white, which is why using onSurface here made taps look colourless.
+            // A tap on a plain key only flashes the label for a moment, so the pressed tint must be
+            // a saturated Material You accent that clearly differs from the idle grey label.
             pressedText = colorScheme.tertiary,
-            // Armed modifier/combo keys stay highlighted until used again.
-            activeText = colorScheme.secondary,
+            // Armed modifier/combo keys stay highlighted until used again, using a second accent
+            // tone so held keys are still distinguishable from a quick tap.
+            activeText = colorScheme.primary,
             popupBackground = colorScheme.surfaceVariant
         )
     }
@@ -177,6 +180,9 @@ private fun ExtraKeyButtonView(
 ) {
     val isActive = isSpecial && state.isActive(buttonInfo.key)
     var pressed by remember(buttonInfo) { mutableStateOf(false) }
+    // Keeps the pressed tint visible for a few frames after release. A quick tap is shorter than a
+    // frame on some devices, so without this the Material You press colour was never visible.
+    var tapFlash by remember(buttonInfo) { mutableStateOf(false) }
     var showPopup by remember(buttonInfo) { mutableStateOf(false) }
     var buttonSize by remember(buttonInfo) { mutableStateOf(IntSize.Zero) }
 
@@ -251,6 +257,13 @@ private fun ExtraKeyButtonView(
                         }
 
                         if (!cancelled) {
+                            tapFlash = true
+                            launch {
+                                delay(KEY_PRESS_FLASH_MILLIS)
+                                tapFlash = false
+                            }
+                        }
+                        if (!cancelled) {
                             if (popupVisible && popup != null) {
                                 performKeyHapticFeedback(view)
                                 currentDispatchClick(popup)
@@ -268,7 +281,7 @@ private fun ExtraKeyButtonView(
             text = display,
             color = when {
                 isActive -> colors.activeText
-                pressed -> colors.pressedText
+                pressed || tapFlash -> colors.pressedText
                 else -> colors.text
             },
             fontSize = 14.sp,

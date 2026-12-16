@@ -667,7 +667,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             );
         }
     }
-    private void toggleKeepScreenOn() {
+    /** Toggle keep-screen-on from the floating "More" list. */
+    public void toggleKeepScreenOn() {
         if (mTerminalView.getKeepScreenOn()) {
             mTerminalView.setKeepScreenOn(false);
             mPreferences.setKeepScreenOn(false);
@@ -780,10 +781,23 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             // Replace the platform context menu with our own floating Material 3 actions list.
             boolean hasSelectedText = !DataUtils.isNullOrEmpty(mTerminalView.getSelectedText());
             mTerminalView.storeTextSelectionAndStop();
-            mUiState.showMoreActionsMenu(hasSelectedText, mTerminalView.isAutoFillEnabled());
+            mUiState.showMoreActionsMenu(
+                hasSelectedText,
+                mTerminalView.isAutoFillEnabled(),
+                mTerminalView.getKeepScreenOn());
             return;
         }
         mTerminalView.performTextSelectionAction(action);
+    }
+
+    /**
+     * Invoked when the floating selection menu is dismissed without picking an action (tap outside
+     * or back). The terminal view suppresses the menu for the rest of the current selection so the
+     * dismissing gesture cannot immediately re-open it.
+     */
+    public void onSelectionActionsDismissed() {
+        mUiState.dismissSelectionActions();
+        mTerminalView.suppressFloatingTextSelectionMenu();
     }
 
     /** Invoked by the floating Compose "More" list. */

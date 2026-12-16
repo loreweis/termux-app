@@ -41,7 +41,9 @@ fun TermuxTerminalTheme(content: @Composable () -> Unit) {
             onPrimary = Color.Black,
             secondary = Color(0xFFB8C4D9),
             onSecondary = Color.Black,
-            tertiary = Color(0xFFC9C3DC),
+            // Used for the transient "key is pressed" tint, so it must be clearly different from
+            // the grey onSurfaceVariant used by idle extra keys labels.
+            tertiary = Color(0xFFEFB8C8),
             onTertiary = Color.Black,
             background = Color.Black,
             onBackground = Color.White,
@@ -57,7 +59,7 @@ fun TermuxTerminalTheme(content: @Composable () -> Unit) {
             onPrimary = Color.White,
             secondary = Color(0xFF4A5B75),
             onSecondary = Color.White,
-            tertiary = Color(0xFF5B5876),
+            tertiary = Color(0xFF8E4A5E),
             onTertiary = Color.White,
             background = Color.White,
             onBackground = Color.Black,

@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -559,6 +560,9 @@ private fun SettingsListScreen(
     content: @Composable () -> Unit
 ) {
     Scaffold(
+        // The settings screen is hosted inside a Compose dialog that already applies system bar
+        // padding. Default Scaffold insets would be added a second time and clip the bottom row.
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = { Text(title) },
