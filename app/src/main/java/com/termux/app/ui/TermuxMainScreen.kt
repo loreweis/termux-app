@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -55,7 +53,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
@@ -70,11 +67,16 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import com.termux.R
 import com.termux.app.TermuxActivity
 import com.termux.shared.interact.ShareUtils
@@ -184,17 +186,23 @@ private fun TerminalToolbar(
     val textFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(pagerState) {
-        // Use the target page instead of the settled page so the IME is requested while the
-        // swipe is still in progress. That removes the keyboard flicker that happened when focus
-        // was only requested after the pager had fully settled.
-        snapshotFlow { pagerState.targetPage }.collect { page ->
+        // Release focus from the toolbar input as soon as the extra keys page becomes current, so
+        // typed keys go back to the terminal instead of staying "stuck" in the input.
+        snapshotFlow { pagerState.currentPage }.collect { page ->
             ui.toolbarPage = page
+            if (page == 0) {
+                activity.getTerminalView().requestFocus()
+            }
+        }
+    }
+    LaunchedEffect(pagerState) {
+        // Only focus the text input once the swipe has settled. Requesting focus mid-swipe made the
+        // IME appear while the pager was still moving, which resized the window and made the swipe
+        // stutter instead of the smooth transition of the original Termux toolbar.
+        snapshotFlow { pagerState.settledPage }.collect { page ->
             if (page == 1) {
-                withFrameNanos { }
                 runCatching { textFocusRequester.requestFocus() }
             }
-            // Swiping back to the extra keys page intentionally keeps the text input focused so
-            // the soft keyboard stays open, matching the original Termux toolbar behaviour.
         }
     }
     LaunchedEffect(ui.toolbarPage) {
@@ -251,38 +259,22 @@ private fun ToolbarTextInput(
             .padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.Center
     ) {
-        Box(
+        BasicTextField(
+            value = ui.toolbarText,
+            onValueChange = { ui.toolbarText = it },
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 32.dp),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            if (ui.toolbarText.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.terminal_toolbar_text_input_hint),
-                    color = colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            BasicTextField(
-                value = ui.toolbarText,
-                onValueChange = { ui.toolbarText = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester)
-                    .onFocusChanged { ui.toolbarTextFocused = it.isFocused },
-                textStyle = TextStyle(
-                    color = colorScheme.onSurface,
-                    fontSize = 16.sp
-                ),
-                singleLine = true,
-                cursorBrush = SolidColor(colorScheme.primary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { sendToolbarInput(activity, ui) })
-            )
-        }
+                .focusRequester(focusRequester)
+                .onFocusChanged { ui.toolbarTextFocused = it.isFocused },
+            textStyle = TextStyle(
+                color = colorScheme.onSurface,
+                fontSize = 16.sp
+            ),
+            singleLine = true,
+            cursorBrush = SolidColor(colorScheme.primary),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { sendToolbarInput(activity, ui) })
+        )
         Spacer(Modifier.height(6.dp))
         // Visible underline: thicker and primary-tinted while focused, dim otherwise.
         Box(
@@ -310,8 +302,10 @@ private fun sendToolbarInput(activity: TermuxActivity, ui: TermuxUiState) {
 }
 
 /**
- * Floating Material 3 copy/paste/more menu for the active terminal text selection. It replaces the
- * platform ActionMode floating toolbar so it matches the other Compose floating dialogs.
+ * Floating Material 3 copy/paste/more pill for the active terminal text selection. A non-focusable
+ * Popup is used instead of a Dialog window because a Dialog window steals window focus, which
+ * hides and re-shows the soft keyboard ("flicker") whenever the selection menu is shown or
+ * dismissed. The popup inherits the window focus of the activity, so the IME stays put.
  */
 @Composable
 private fun SelectionActionsMenu(
@@ -319,88 +313,99 @@ private fun SelectionActionsMenu(
     ui: TermuxUiState,
     dialog: TermuxDialog.SelectionActions
 ) {
-    val density = LocalDensity.current
-    val metrics = activity.resources.displayMetrics
-    val horizontalMarginPx = with(density) { 8.dp.toPx() }.toInt()
-    val menuWidthPx = with(density) { 248.dp.toPx() }.toInt().coerceAtMost(
-        (metrics.widthPixels - horizontalMarginPx * 2).coerceAtLeast(1)
-    )
-
-    var menuSize by remember { mutableStateOf(IntSize.Zero) }
-
-    Dialog(
-        onDismissRequest = { ui.dismissSelectionActions() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    val densityScale = LocalDensity.current.density
+    val positionProvider = remember(
+        dialog.anchorLeft,
+        dialog.anchorTop,
+        dialog.anchorRight,
+        dialog.anchorBottom,
+        densityScale
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            // The dialog window covers the whole screen, so make taps outside the menu dismiss it
-            // instead of being swallowed.
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable { ui.dismissSelectionActions() }
-            )
-            val screenHeightPx = constraints.maxHeight
-            val anchorCenterX = (dialog.anchorLeft + dialog.anchorRight) / 2
-            val x = (anchorCenterX - menuWidthPx / 2).coerceIn(
-                horizontalMarginPx,
-                (metrics.widthPixels - menuWidthPx - horizontalMarginPx)
-                    .coerceAtLeast(horizontalMarginPx)
-            )
+        SelectionPillPositionProvider(
+            dialog.anchorLeft,
+            dialog.anchorTop,
+            dialog.anchorRight,
+            dialog.anchorBottom,
+            densityScale
+        )
+    }
 
-            // Prefer placing the menu above the selection; fall back below when there is no room.
-            val maxY = (screenHeightPx - menuSize.height).coerceAtLeast(0)
-            val aboveY = dialog.anchorTop - menuSize.height
-            val y = if (aboveY >= 0) {
-                aboveY.coerceAtMost(maxY)
-            } else {
-                dialog.anchorBottom.coerceIn(0, maxY)
-            }
-
-            Surface(
-                modifier = Modifier
-                    .width(with(density) { menuWidthPx.toDp() })
-                    .offset { IntOffset(x, y) }
-                    .onSizeChanged { menuSize = it },
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = 3.dp,
-                shadowElevation = 6.dp
-            ) {
-                Column {
-                    SelectionActionRow(
-                        label = stringResource(R.string.action_copy),
-                        onClick = {
-                            activity.onTextSelectionMenuActionSelected(
-                                TextSelectionCursorController.ACTION_COPY
-                            )
-                        }
-                    )
-                    SelectionActionRow(
-                        label = stringResource(R.string.action_paste),
-                        enabled = dialog.canPaste,
-                        onClick = {
-                            activity.onTextSelectionMenuActionSelected(
-                                TextSelectionCursorController.ACTION_PASTE
-                            )
-                        }
-                    )
-                    SelectionActionRow(
-                        label = stringResource(R.string.action_more),
-                        onClick = {
-                            activity.onTextSelectionMenuActionSelected(
-                                TextSelectionCursorController.ACTION_MORE
-                            )
-                        }
-                    )
-                }
+    Popup(
+        popupPositionProvider = positionProvider,
+        onDismissRequest = { ui.dismissSelectionActions() },
+        properties = PopupProperties(
+            focusable = false,
+            dismissOnClickOutside = true,
+            dismissOnBackPress = true,
+            clippingEnabled = false
+        )
+    ) {
+        Surface(
+            shape = RoundedCornerShape(percent = 50),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 3.dp,
+            shadowElevation = 6.dp
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SelectionPillItem(
+                    label = stringResource(R.string.action_copy),
+                    onClick = {
+                        activity.onTextSelectionMenuActionSelected(
+                            TextSelectionCursorController.ACTION_COPY
+                        )
+                    }
+                )
+                SelectionPillItem(
+                    label = stringResource(R.string.action_paste),
+                    enabled = dialog.canPaste,
+                    onClick = {
+                        activity.onTextSelectionMenuActionSelected(
+                            TextSelectionCursorController.ACTION_PASTE
+                        )
+                    }
+                )
+                SelectionPillItem(
+                    label = stringResource(R.string.action_more),
+                    onClick = {
+                        activity.onTextSelectionMenuActionSelected(
+                            TextSelectionCursorController.ACTION_MORE
+                        )
+                    }
+                )
             }
         }
     }
 }
 
+/** Positions the selection pill above the selected text, falling back below when there is no room. */
+private class SelectionPillPositionProvider(
+    private val anchorLeft: Int,
+    private val anchorTop: Int,
+    private val anchorRight: Int,
+    private val anchorBottom: Int,
+    private val densityScale: Float
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize
+    ): IntOffset {
+        val margin = (8 * densityScale).toInt()
+        val gap = (10 * densityScale).toInt()
+        val centerX = (anchorLeft + anchorRight) / 2
+        val maxX = (windowSize.width - popupContentSize.width - margin).coerceAtLeast(margin)
+        val x = (centerX - popupContentSize.width / 2).coerceIn(margin, maxX)
+
+        val maxY = (windowSize.height - popupContentSize.height - margin).coerceAtLeast(margin)
+        val above = anchorTop - popupContentSize.height - gap
+        val y = if (above >= margin) above else (anchorBottom + gap).coerceIn(margin, maxY)
+        return IntOffset(x, y)
+    }
+}
+
 @Composable
-private fun SelectionActionRow(
+private fun SelectionPillItem(
     label: String,
     onClick: () -> Unit,
     enabled: Boolean = true
@@ -409,11 +414,11 @@ private fun SelectionActionRow(
         text = label,
         color = if (enabled) MaterialTheme.colorScheme.onSurface
         else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
-        fontSize = 15.sp,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Medium,
         modifier = Modifier
-            .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 18.dp, vertical = 10.dp)
     )
 }
 

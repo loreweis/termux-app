@@ -91,7 +91,6 @@
     <string name="action_copy">Copy</string>
     <string name="action_paste">Paste</string>
     <string name="action_more">More</string>
-    <string name="terminal_toolbar_text_input_hint">Type command…</string>
     <string name="action_share">Share</string>
     <string name="action_back">Back</string>
 
