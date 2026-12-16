@@ -87,16 +87,17 @@ fun ExtraKeysBar(
     val matrix = extraKeysInfo?.matrix ?: return
     if (matrix.isEmpty() || matrix[0].isEmpty()) return
 
+    val colorScheme = MaterialTheme.colorScheme
     val colors = remember(
-        MaterialTheme.colorScheme.onSurfaceVariant,
-        MaterialTheme.colorScheme.onSurface,
-        MaterialTheme.colorScheme.primary
+        colorScheme.onSurfaceVariant,
+        colorScheme.onSurface,
+        colorScheme.primary
     ) {
         ExtraKeysColors(
-            text = MaterialTheme.colorScheme.onSurfaceVariant,
-            pressedText = MaterialTheme.colorScheme.onSurface,
-            activeText = MaterialTheme.colorScheme.primary,
-            popupBackground = MaterialTheme.colorScheme.surfaceVariant
+            text = colorScheme.onSurfaceVariant,
+            pressedText = colorScheme.onSurface,
+            activeText = colorScheme.primary,
+            popupBackground = colorScheme.surfaceVariant
         )
     }
 
