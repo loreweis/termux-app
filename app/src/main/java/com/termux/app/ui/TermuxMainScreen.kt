@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -278,9 +279,10 @@ private fun SessionListDialog(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth()
+                .widthIn(max = 480.dp)
+                .fillMaxWidth(0.92f)
                 .imePadding()
-                .padding(horizontal = 20.dp, vertical = 32.dp),
+                .padding(horizontal = 20.dp, vertical = 24.dp),
             shape = RoundedCornerShape(16.dp),
             tonalElevation = 4.dp,
             color = MaterialTheme.colorScheme.surface
@@ -409,98 +411,115 @@ private fun SettingsDialog(ui: TermuxUiState) {
         onDismissRequest = { ui.dismissDialog() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight()
+                .fillMaxSize()
                 .systemBarsPadding()
                 .imePadding()
-                .padding(12.dp),
-            shape = RoundedCornerShape(20.dp),
-            tonalElevation = 4.dp,
-            color = MaterialTheme.colorScheme.background
+                .padding(16.dp),
+            contentAlignment = Alignment.Center
         ) {
-            SettingsScreen(
-                onClose = { ui.dismissDialog() },
-                onOpenReport = { title, markdown ->
-                    ui.showReportDialog(title, markdown)
-                }
-            )
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.85f),
+                shape = RoundedCornerShape(20.dp),
+                tonalElevation = 4.dp,
+                color = MaterialTheme.colorScheme.background
+            ) {
+                SettingsScreen(
+                    onClose = { ui.dismissDialog() },
+                    onOpenReport = { title, markdown ->
+                        ui.showReportDialog(title, markdown, true)
+                    }
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun ReportDialog(activity: TermuxActivity, ui: TermuxUiState, dialog: TermuxDialog.Report) {
+    val close = {
+        if (dialog.returnToSettings) ui.showSettingsDialog() else ui.dismissDialog()
+    }
     Dialog(
-        onDismissRequest = { ui.dismissDialog() },
+        onDismissRequest = close,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight()
+                .fillMaxSize()
                 .systemBarsPadding()
                 .imePadding()
-                .padding(12.dp),
-            shape = RoundedCornerShape(20.dp),
-            tonalElevation = 4.dp,
-            color = MaterialTheme.colorScheme.background
+                .padding(16.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = dialog.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = { ui.dismissDialog() }) {
-                        Text(stringResource(R.string.action_close))
-                    }
-                }
-                HorizontalDivider()
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(16.dp)
-                ) {
-                    SelectionContainer {
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.85f),
+                shape = RoundedCornerShape(20.dp),
+                tonalElevation = 4.dp,
+                color = MaterialTheme.colorScheme.background
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = dialog.markdown,
+                            text = dialog.title,
+                            style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 12.sp
+                            modifier = Modifier.weight(1f)
                         )
+                        TextButton(onClick = close) {
+                            Text(stringResource(R.string.action_close))
+                        }
                     }
-                }
-                HorizontalDivider()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = {
-                        ShareUtils.copyTextToClipboard(activity, dialog.markdown, null)
-                    }) {
-                        Text(stringResource(R.string.action_copy))
+                    HorizontalDivider()
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp)
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                text = dialog.markdown,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 12.sp
+                            )
+                        }
                     }
-                    TextButton(onClick = {
-                        ShareUtils.shareText(
-                            activity,
-                            dialog.title,
-                            dialog.markdown,
-                            activity.getString(com.termux.shared.R.string.title_report_text)
-                        )
-                    }) {
-                        Text(stringResource(R.string.action_share))
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = {
+                            ShareUtils.copyTextToClipboard(activity, dialog.markdown, null)
+                        }) {
+                            Text(stringResource(R.string.action_copy))
+                        }
+                        TextButton(onClick = {
+                            ShareUtils.shareText(
+                                activity,
+                                dialog.title,
+                                dialog.markdown,
+                                activity.getString(com.termux.shared.R.string.title_report_text)
+                            )
+                        }) {
+                            Text(stringResource(R.string.action_share))
+                        }
                     }
                 }
             }

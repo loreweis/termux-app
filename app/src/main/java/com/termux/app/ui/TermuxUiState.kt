@@ -46,7 +46,8 @@ sealed interface TermuxDialog {
 
     data class Report(
         val title: String,
-        val markdown: String
+        val markdown: String,
+        val returnToSettings: Boolean = false
     ) : TermuxDialog
 }
 
@@ -177,8 +178,9 @@ class TermuxUiState {
         runOnMain { dialog = TermuxDialog.Settings }
     }
 
-    fun showReportDialog(title: String, markdown: String) {
-        runOnMain { dialog = TermuxDialog.Report(title, markdown) }
+    @JvmOverloads
+    fun showReportDialog(title: String, markdown: String, returnToSettings: Boolean = false) {
+        runOnMain { dialog = TermuxDialog.Report(title, markdown, returnToSettings) }
     }
 
     fun dismissDialog() {

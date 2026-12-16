@@ -531,10 +531,11 @@ public final class TerminalView extends View {
         int rowsInHistory = mTermSession.getActiveTranscriptRows();
         if (mTopRow < -rowsInHistory) mTopRow = -rowsInHistory;
 
+        int rowShift = mTermSession.getScrollCounter();
+
         if (isSelectingText() || mTermSession.isAutoScrollDisabled()) {
 
             // Do not scroll when selecting text.
-            int rowShift = mTermSession.getScrollCounter();
             if (-mTopRow + rowShift > rowsInHistory) {
                 // .. unless we're hitting the end of history transcript, in which
                 // case we abort text selection and scroll to end.
@@ -550,6 +551,12 @@ public final class TerminalView extends View {
                 mTopRow -= rowShift;
                 decrementYTextSelectionCursors(rowShift);
             }
+        } else if (mTopRow < 0) {
+            // The user is reading scrollback. Keep the visible rows stable when new
+            // output appends rows to the transcript instead of snapping back to the
+            // bottom, like the Compose terminal view in termux-ghostty does.
+            skipScrolling = true;
+            mTopRow = Math.max(-rowsInHistory, mTopRow - rowShift);
         }
 
         if (!skipScrolling && mTopRow != 0) {
@@ -1600,7 +1607,15 @@ public final class TerminalView extends View {
     }
 
     public void setTopRow(int mTopRow) {
+        setTopRow(mTopRow, true);
+    }
+
+    public void setTopRow(int mTopRow, boolean updateViewport) {
         this.mTopRow = mTopRow;
+        if (updateViewport && hasActiveTerminalBackend()) {
+            mTermSession.setGhosttyTopRow(mTopRow);
+            invalidate();
+        }
     }
 
 
