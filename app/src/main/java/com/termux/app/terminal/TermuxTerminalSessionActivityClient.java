@@ -367,16 +367,18 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public void renameSession(final TerminalSession sessionToRename) {
         if (sessionToRename == null) return;
 
-        mActivity.getTermuxUiState().showTextInputDialog(
-            mActivity.getString(R.string.title_rename_session),
-            sessionToRename.mSessionName != null ? sessionToRename.mSessionName : "",
-            mActivity.getString(R.string.action_rename_session_confirm),
-            text -> {
-                renameSession(sessionToRename, text);
-            },
+        // Use the same platform AlertDialog + EditText helper as upstream Termux instead of a
+        // Compose dialog. It is the dialog users already know: it shows over the sheet, focuses its
+        // own EditText, and handles the ENTER IME action by confirming the rename.
+        TextInputDialogUtils.textInput(
+            mActivity,
+            R.string.title_rename_session,
+            sessionToRename.mSessionName,
+            R.string.action_rename_session_confirm,
+            text -> renameSession(sessionToRename, text),
+            -1,
             null,
-            null,
-            mActivity.getString(android.R.string.cancel),
+            -1,
             null,
             null
         );

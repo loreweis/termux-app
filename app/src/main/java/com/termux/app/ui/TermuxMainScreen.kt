@@ -78,7 +78,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
@@ -620,7 +619,6 @@ private fun SessionListDialog(
     }
     val listState = rememberLazyListState()
     val scrollTarget = ui.scrollToSessionIndex
-    var renameTarget by remember { mutableStateOf<TerminalSession?>(null) }
 
     LaunchedEffect(Unit) {
         val currentIndex = sessions.indexOfFirst { it.getTerminalSession() === activity.getCurrentSession() }
@@ -674,7 +672,12 @@ private fun SessionListDialog(
                                 ui = ui,
                                 index = index,
                                 termuxSession = termuxSession,
-                                onRenameRequest = { session -> renameTarget = session }
+                                // Uses the upstream Termux platform dialog (AlertDialog + EditText),
+                                // whose ENTER IME action confirms the rename and whose own EditText
+                                // owns the keyboard while it is open.
+                                onRenameRequest = { session ->
+                                    activity.getTermuxTerminalSessionClient().renameSession(session)
+                                }
                             )
                         }
                     }
@@ -703,93 +706,6 @@ private fun SessionListDialog(
                     }
                 }
 
-                val target = renameTarget
-                if (target != null) {
-                    RenameSessionOverlay(
-                        session = target,
-                        onDismiss = { renameTarget = null },
-                        onConfirm = { name ->
-                            activity.getTermuxTerminalSessionClient().renameSession(target, name)
-                            renameTarget = null
-                        }
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Rename prompt shown on top of the session list.
- *
- * Rendered as its own Dialog instead of an overlay inside the list: with only one session the list
- * Box is very short, and a `matchParentSize()` overlay was clipped so the Cancel/Set buttons were
- * cut off by the sheet edge.
- */
-@Composable
-private fun RenameSessionOverlay(
-    session: TerminalSession,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit
-) {
-    var name by remember(session) { mutableStateOf(session.mSessionName ?: "") }
-    // Focus the field straight away so the keyboard opens for typing the new name instead of
-    // requiring an extra tap.
-    val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(session) {
-        withFrameNanos { }
-        runCatching { focusRequester.requestFocus() }
-    }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .clickable(onClick = onDismiss)
-                .imePadding()
-                .padding(16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Surface(
-                modifier = Modifier
-                    .widthIn(max = 400.dp)
-                    .fillMaxWidth()
-                    .pointerInput(Unit) { detectTapGestures { } },
-                shape = RoundedCornerShape(16.dp),
-                tonalElevation = 6.dp,
-                color = MaterialTheme.colorScheme.surface
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = stringResource(R.string.title_rename_session),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester)
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(onClick = onDismiss) {
-                            Text(stringResource(android.R.string.cancel))
-                        }
-                        TextButton(onClick = { onConfirm(name) }) {
-                            Text(stringResource(R.string.action_rename_session_confirm))
-                        }
-                    }
-                }
             }
         }
     }
