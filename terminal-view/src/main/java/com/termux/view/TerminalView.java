@@ -1567,21 +1567,17 @@ public final class TerminalView extends View {
         // Set to 80 and 24 if you want to enable vttest.
         int newColumns = Math.max(4, (int) (viewWidth / mRenderer.mFontWidth));
         int newRows = Math.max(4, (viewHeight - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
-        // Compare against the pending target (not just the applied size) so a burst that returns
-        // to the current size, e.g. the keyboard closing again, cancels the queued apply instead of
-        // reflowing to a stale intermediate viewport.
-        int targetColumns = mResizePending ? mPendingColumns : mTermSession.getColumns();
-        int targetRows = mResizePending ? mPendingRows : mTermSession.getRows();
-        int targetCellWidth = mResizePending ? mPendingCellWidthPixels : mTermSession.getCellWidthPixels();
-        int targetCellHeight = mResizePending ? mPendingCellHeightPixels : mTermSession.getCellHeightPixels();
-        boolean sizeChanged = !hasActiveTerminalBackend()
-            || newColumns != targetColumns
-            || newRows != targetRows
-            || cellWidthPixels != targetCellWidth
-            || cellHeightPixels != targetCellHeight;
-        if (!sizeChanged) {
-            // The viewport is back to the applied size. Drop any queued trailing apply so a
-            // keyboard open/close burst does not end with a reflow to an intermediate size.
+        // Only compare against the size the backend actually has. Using the pending target here
+        // would cancel a queued apply when the viewport returns to that pending value, leaving the
+        // backend stuck at the previous (e.g. keyboard-open) size and painting an empty band where
+        // the keyboard used to be.
+        boolean matchesApplied = hasActiveTerminalBackend()
+            && newColumns == mTermSession.getColumns()
+            && newRows == mTermSession.getRows()
+            && cellWidthPixels == mTermSession.getCellWidthPixels()
+            && cellHeightPixels == mTermSession.getCellHeightPixels();
+        if (matchesApplied) {
+            // Nothing to reflow; drop any queued apply.
             mResizePending = false;
             mResizeHandler.removeCallbacks(mApplyPendingResize);
             return;
@@ -1613,6 +1609,15 @@ public final class TerminalView extends View {
         mResizePending = false;
         mResizeHandler.removeCallbacks(mApplyPendingResize);
         if (mTermSession == null) return;
+
+        // A trailing apply can run after the viewport already settled back to the applied size.
+        if (hasActiveTerminalBackend()
+            && mPendingColumns == mTermSession.getColumns()
+            && mPendingRows == mTermSession.getRows()
+            && mPendingCellWidthPixels == mTermSession.getCellWidthPixels()
+            && mPendingCellHeightPixels == mTermSession.getCellHeightPixels()) {
+            return;
+        }
 
         mLastResizeApplyUptimeMillis = SystemClock.uptimeMillis();
         mTermSession.updateSize(mPendingColumns, mPendingRows,
