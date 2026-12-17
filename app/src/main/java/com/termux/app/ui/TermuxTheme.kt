@@ -29,12 +29,16 @@ fun TermuxTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = colors, content = content)
 }
 
-/** Theme used by the terminal activity: original Termux black/white drawer look. */
+/**
+ * Theme used by the terminal activity and every floating dialog it hosts.
+ *
+ * Always dark: the terminal is a dark surface and the settings/report/more dialogs are hosted in
+ * the same Compose tree, so following the system light mode produced white sheets over a black
+ * terminal.
+ */
 @Composable
 fun TermuxTerminalTheme(content: @Composable () -> Unit) {
-    val darkTheme = isSystemInDarkTheme()
-    val colors = if (darkTheme) {
-        darkColorScheme(
+    val colors = darkColorScheme(
             // Neutral palette: black terminal background with white/grey surfaces. The accents are
             // kept muted so they read as Material You tonal colours instead of the old teal.
             primary = Color(0xFFD0BCFF),
@@ -53,22 +57,5 @@ fun TermuxTerminalTheme(content: @Composable () -> Unit) {
             onSurfaceVariant = Color(0xFFC8C5D0),
             surfaceContainerHigh = Color(0xFF2A2A2E)
         )
-    } else {
-        lightColorScheme(
-            primary = Color(0xFF4F378B),
-            onPrimary = Color.White,
-            secondary = Color(0xFF4A5B75),
-            onSecondary = Color.White,
-            tertiary = Color(0xFF8E4A5E),
-            onTertiary = Color.White,
-            background = Color.White,
-            onBackground = Color.Black,
-            surface = Color(0xFFFCF8FF),
-            onSurface = Color.Black,
-            surfaceVariant = Color(0xFFE6E1EC),
-            onSurfaceVariant = Color(0xFF48454E),
-            surfaceContainerHigh = Color(0xFFECE6F0)
-        )
-    }
     MaterialTheme(colorScheme = colors, content = content)
 }

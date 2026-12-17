@@ -92,8 +92,6 @@ final class GhosttyNative {
 
     static native int nativeFillViewportLinks(long nativeHandle, ByteBuffer buffer, int capacity);
 
-    static native int nativeFillSnapshot(long nativeHandle, int topRow, ByteBuffer buffer, int capacity);
-
     @Nullable
     static native String nativeConsumeTitle(long nativeHandle);
 

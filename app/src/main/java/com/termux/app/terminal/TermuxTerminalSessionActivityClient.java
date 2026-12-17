@@ -21,6 +21,7 @@ import com.termux.shared.interact.ShareUtils;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.shared.termux.interact.TextInputDialogUtils;
 import com.termux.app.TermuxActivity;
+import com.termux.app.ui.TermuxUiState;
 import com.termux.shared.termux.terminal.TermuxTerminalSessionClientBase;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.app.TermuxService;
@@ -225,6 +226,21 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public void onColorsChanged(@NonNull TerminalSession changedSession) {
         if (mActivity.getCurrentSession() == changedSession)
             updateBackgroundColor();
+    }
+
+    /**
+     * Forward OSC 9;4 progress from libghostty to the Compose overlay. Only the session currently
+     * displayed contributes, so a background session finishing an apt/curl run cannot paint a bar
+     * over an unrelated terminal.
+     */
+    @Override
+    public void onTerminalProgressChanged(@NonNull TerminalSession changedSession) {
+        TermuxUiState ui = mActivity.getTermuxUiState();
+        if (ui == null) return;
+        if (mActivity.getCurrentSession() != changedSession) return;
+        ui.updateTerminalProgress(
+            changedSession.getGhosttyProgressState(),
+            changedSession.getGhosttyProgressValue());
     }
 
     @Override

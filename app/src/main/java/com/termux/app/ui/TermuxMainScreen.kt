@@ -1,5 +1,6 @@
 package com.termux.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,6 +35,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -113,8 +115,12 @@ fun TermuxMainScreen(activity: TermuxActivity) {
             ) {
                 TerminalContent(activity, ui)
             }
+            // Floating lists are rendered inline inside the activity window instead of as Dialog
+            // windows. A Dialog owns its own window and steals focus from the terminal, which hides
+            // the soft keyboard behind it; an inline overlay leaves window focus (and the IME)
+            // untouched.
+            TermuxDialogs(activity, ui)
         }
-        TermuxDialogs(activity, ui)
     }
 }
 
@@ -147,12 +153,25 @@ private fun TerminalContent(activity: TermuxActivity, ui: TermuxUiState) {
             vertical = layout.marginVertical.dp
         )
     ) {
-        AndroidView(
-            factory = { activity.getTerminalView() },
+        Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-        )
+        ) {
+            AndroidView(
+                factory = { activity.getTerminalView() },
+                modifier = Modifier.fillMaxSize()
+            )
+            // OSC 9;4 progress from libghostty, drawn as an overlay so the terminal grid keeps its
+            // exact size (resizing it would reflow the pty).
+            TerminalProgressIndicator(
+                state = ui.terminalProgressState,
+                value = ui.terminalProgressValue,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+            )
+        }
 
         if (toolbarVisible) {
             val toolbarHeight = (37.5f * layout.toolbarRows * layout.toolbarScale)
@@ -173,6 +192,50 @@ private fun TerminalContent(activity: TermuxActivity, ui: TermuxUiState) {
         if (ui.toolbarPage == 0) {
             activity.getTerminalView().requestFocus()
         }
+    }
+}
+
+/**
+ * Thin OSC 9;4 progress bar above the terminal toolbar.
+ *
+ * libghostty reports progress (state + percentage) for programs like curl, apt, pip or git. The
+ * backend value was previously discarded; it is now drawn as an overlay so it never changes the
+ * terminal grid size or reflows the pty.
+ */
+@Composable
+private fun TerminalProgressIndicator(
+    state: Int,
+    value: Int,
+    modifier: Modifier = Modifier
+) {
+    val none = TerminalSession.GHOSTTY_PROGRESS_STATE_NONE
+    if (state == none) return
+
+    val color = when (state) {
+        TerminalSession.GHOSTTY_PROGRESS_STATE_ERROR -> MaterialTheme.colorScheme.error
+        TerminalSession.GHOSTTY_PROGRESS_STATE_PAUSE ->
+            MaterialTheme.colorScheme.onSurfaceVariant
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+    val determinate = value in 0..100 &&
+        (state == TerminalSession.GHOSTTY_PROGRESS_STATE_SET ||
+            state == TerminalSession.GHOSTTY_PROGRESS_STATE_PAUSE ||
+            state == TerminalSession.GHOSTTY_PROGRESS_STATE_ERROR)
+
+    if (determinate) {
+        LinearProgressIndicator(
+            progress = { value / 100f },
+            modifier = modifier.height(3.dp),
+            color = color,
+            trackColor = Color.Transparent
+        )
+    } else {
+        LinearProgressIndicator(
+            modifier = modifier.height(3.dp),
+            color = color,
+            trackColor = Color.Transparent
+        )
     }
 }
 
@@ -464,48 +527,42 @@ private fun MoreActionsMenu(
         }
     }
 
-    Dialog(
-        onDismissRequest = { ui.dismissDialog() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    // Rendered inline instead of inside a Dialog window: a Dialog takes window focus, which hides
+    // the soft keyboard while the user is looking through the More list.
+    DialogScrim(
+        onDismiss = { ui.dismissDialog() },
+        contentAlignment = Alignment.Center
     ) {
-        Box(
+        Surface(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .clickable(onClick = { ui.dismissDialog() }),
-            contentAlignment = Alignment.Center
+                .widthIn(max = 380.dp)
+                .fillMaxWidth(0.9f)
+                .heightIn(max = 640.dp)
+                .padding(horizontal = 16.dp, vertical = 16.dp)
+                .clickable { },
+            shape = RoundedCornerShape(16.dp),
+            tonalElevation = 4.dp,
+            color = MaterialTheme.colorScheme.surface
         ) {
-            Surface(
-                modifier = Modifier
-                    .widthIn(max = 380.dp)
-                    .fillMaxWidth(0.9f)
-                    .heightIn(max = 640.dp)
-                    .padding(horizontal = 16.dp, vertical = 16.dp)
-                    .clickable { },
-                shape = RoundedCornerShape(16.dp),
-                tonalElevation = 4.dp,
-                color = MaterialTheme.colorScheme.surface
-            ) {
-                LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                    items(items) { (id, label) ->
-                        if (id == TermuxActivity.MORE_ACTION_TOGGLE_KEEP_SCREEN_ON) {
-                            MoreActionRow(
-                                label = label,
-                                // Checkbox reflects the current keep-screen-on state.
-                                checked = dialog.keepScreenOn,
-                                onClick = {
-                                    activity.toggleKeepScreenOn()
-                                    ui.showMoreActionsMenu(
-                                        dialog.hasSelectedText,
-                                        dialog.autoFillEnabled,
-                                        activity.getTerminalView().getKeepScreenOn()
-                                    )
-                                }
-                            )
-                        } else {
-                            MoreActionRow(label = label) {
-                                activity.onTextSelectionMoreActionSelected(id)
+            LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                items(items) { (id, label) ->
+                    if (id == TermuxActivity.MORE_ACTION_TOGGLE_KEEP_SCREEN_ON) {
+                        MoreActionRow(
+                            label = label,
+                            // Checkbox reflects the current keep-screen-on state.
+                            checked = dialog.keepScreenOn,
+                            onClick = {
+                                activity.toggleKeepScreenOn()
+                                ui.showMoreActionsMenu(
+                                    dialog.hasSelectedText,
+                                    dialog.autoFillEnabled,
+                                    activity.getTerminalView().getKeepScreenOn()
+                                )
                             }
+                        )
+                    } else {
+                        MoreActionRow(label = label) {
+                            activity.onTextSelectionMoreActionSelected(id)
                         }
                     }
                 }
@@ -576,15 +633,16 @@ private fun SessionListDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = { ui.dismissDialog() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    // Inline overlay (not a Dialog window) so the soft keyboard that was open behind the terminal
+    // stays open instead of being dismissed when the session list appears.
+    DialogScrim(
+        onDismiss = { ui.dismissDialog() },
+        contentAlignment = Alignment.Center
     ) {
         Surface(
             modifier = Modifier
                 .widthIn(max = 480.dp)
                 .fillMaxWidth(0.92f)
-                .imePadding()
                 .padding(horizontal = 20.dp, vertical = 24.dp),
             shape = RoundedCornerShape(16.dp),
             tonalElevation = 4.dp,
@@ -632,6 +690,8 @@ private fun SessionListDialog(
                             text = stringResource(R.string.action_new_session),
                             onClick = {
                                 activity.getTermuxTerminalSessionClient().addNewSession(false, null)
+                                // Adding a session replaces the full-screen dialog, so no manual
+                                // dismiss is needed here.
                             },
                             onLongClick = { showNewNamedSessionDialog(activity, ui) },
                             modifier = Modifier.weight(1f)
@@ -655,52 +715,75 @@ private fun SessionListDialog(
     }
 }
 
+/**
+ * Rename prompt shown on top of the session list.
+ *
+ * Rendered as its own Dialog instead of an overlay inside the list: with only one session the list
+ * Box is very short, and a `matchParentSize()` overlay was clipped so the Cancel/Set buttons were
+ * cut off by the sheet edge.
+ */
 @Composable
-private fun BoxScope.RenameSessionOverlay(
+private fun RenameSessionOverlay(
     session: TerminalSession,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
     var name by remember(session) { mutableStateOf(session.mSessionName ?: "") }
-    Box(
-        modifier = Modifier
-            .matchParentSize()
-            .background(Color.Black.copy(alpha = 0.45f))
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.Center
+    // Focus the field straight away so the keyboard opens for typing the new name instead of
+    // requiring an extra tap.
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(session) {
+        withFrameNanos { }
+        runCatching { focusRequester.requestFocus() }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp)
-                .clickable { },
-            shape = RoundedCornerShape(16.dp),
-            tonalElevation = 6.dp,
-            color = MaterialTheme.colorScheme.surface
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .clickable(onClick = onDismiss)
+                .imePadding()
+                .padding(16.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = stringResource(R.string.title_rename_session),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(android.R.string.cancel))
-                    }
-                    TextButton(onClick = { onConfirm(name) }) {
-                        Text(stringResource(R.string.action_rename_session_confirm))
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = 400.dp)
+                    .fillMaxWidth()
+                    .clickable { },
+                shape = RoundedCornerShape(16.dp),
+                tonalElevation = 6.dp,
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = stringResource(R.string.title_rename_session),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = onDismiss) {
+                            Text(stringResource(android.R.string.cancel))
+                        }
+                        TextButton(onClick = { onConfirm(name) }) {
+                            Text(stringResource(R.string.action_rename_session_confirm))
+                        }
                     }
                 }
             }
@@ -710,38 +793,27 @@ private fun BoxScope.RenameSessionOverlay(
 
 @Composable
 private fun SettingsDialog(ui: TermuxUiState) {
-    Dialog(
-        onDismissRequest = { ui.dismissDialog() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    DialogScrim(
+        onDismiss = { ui.dismissDialog() },
+        contentAlignment = Alignment.Center
     ) {
-        Box(
+        Surface(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .clickable(onClick = { ui.dismissDialog() })
-                .systemBarsPadding()
-                .imePadding()
-                .padding(16.dp),
-            contentAlignment = Alignment.Center
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .fillMaxHeight(0.8f)
+                // Swallow taps inside the sheet so only the backdrop closes the dialog.
+                .clickable { },
+            shape = RoundedCornerShape(20.dp),
+            tonalElevation = 4.dp,
+            color = MaterialTheme.colorScheme.surface
         ) {
-            Surface(
-                modifier = Modifier
-                    .widthIn(max = 520.dp)
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.8f)
-                    // Swallow taps inside the sheet so only the backdrop closes the dialog.
-                    .clickable { },
-                shape = RoundedCornerShape(20.dp),
-                tonalElevation = 4.dp,
-                color = MaterialTheme.colorScheme.surface
-            ) {
-                SettingsScreen(
-                    onClose = { ui.dismissDialog() },
-                    onOpenReport = { title, markdown ->
-                        ui.showReportDialog(title, markdown, true)
-                    }
-                )
-            }
+            SettingsScreen(
+                onClose = { ui.dismissDialog() },
+                onOpenReport = { title, markdown ->
+                    ui.showReportDialog(title, markdown, true)
+                }
+            )
         }
     }
 }
@@ -751,72 +823,61 @@ private fun ReportDialog(activity: TermuxActivity, ui: TermuxUiState, dialog: Te
     val close = {
         if (dialog.returnToSettings) ui.showSettingsDialog() else ui.dismissDialog()
     }
-    Dialog(
-        onDismissRequest = close,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    DialogScrim(
+        onDismiss = close,
+        contentAlignment = Alignment.Center
     ) {
-        Box(
+        Surface(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .clickable(onClick = close)
-                .systemBarsPadding()
-                .imePadding()
-                .padding(16.dp),
-            contentAlignment = Alignment.Center
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .fillMaxHeight(0.8f)
+                .clickable { },
+            shape = RoundedCornerShape(20.dp),
+            tonalElevation = 4.dp,
+            color = MaterialTheme.colorScheme.surface
         ) {
-            Surface(
-                modifier = Modifier
-                    .widthIn(max = 520.dp)
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.8f)
-                    .clickable { },
-                shape = RoundedCornerShape(20.dp),
-                tonalElevation = 4.dp,
-                color = MaterialTheme.colorScheme.surface
-            ) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = dialog.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = close) {
-                            Text(stringResource(R.string.action_close))
-                        }
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = dialog.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = close) {
+                        Text(stringResource(R.string.action_close))
                     }
-                    HorizontalDivider()
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(16.dp)
-                    ) {
-                        val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
-                        AndroidView(
-                            factory = { context ->
-                                TextView(context).apply {
-                                    setTextIsSelectable(true)
-                                    textSize = 12f
-                                    movementMethod = ScrollingMovementMethod()
-                                    isVerticalScrollBarEnabled = true
-                                    setTextColor(textColor)
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                            update = { view ->
-                                view.setTextColor(textColor)
-                                view.text = MarkdownUtils.getSpannedMarkdownText(activity, dialog.markdown)
+                }
+                HorizontalDivider()
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(16.dp)
+                ) {
+                    val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
+                    AndroidView(
+                        factory = { context ->
+                            TextView(context).apply {
+                                setTextIsSelectable(true)
+                                textSize = 12f
+                                movementMethod = ScrollingMovementMethod()
+                                isVerticalScrollBarEnabled = true
+                                setTextColor(textColor)
                             }
-                        )
-                    }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        update = { view ->
+                            view.setTextColor(textColor)
+                            view.text = MarkdownUtils.getSpannedMarkdownText(activity, dialog.markdown)
+                        }
+                    )
                 }
             }
         }
@@ -918,6 +979,35 @@ private fun SessionRow(
             )
             .padding(horizontal = 12.dp, vertical = 10.dp)
     )
+}
+
+/**
+ * In-window modal scrim used by the floating lists.
+ *
+ * Unlike a [Dialog], this does not create a second window, so the activity keeps window focus and
+ * the soft keyboard stays open while a list is shown on top of the terminal.
+ */
+@Composable
+private fun DialogScrim(
+    onDismiss: () -> Unit,
+    contentAlignment: Alignment = Alignment.Center,
+    content: @Composable BoxScope.() -> Unit
+) {
+    BackHandler(onBack = onDismiss)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            // Scrim must cover the whole screen (including behind the system bars), while the
+            // content is inset below them and above the keyboard.
+            .background(Color.Black.copy(alpha = 0.45f))
+            // Consume taps on the backdrop; the child surface swallows its own taps below.
+            .clickable(onClick = onDismiss)
+            .systemBarsPadding()
+            .padding(16.dp),
+        contentAlignment = contentAlignment
+    ) {
+        content()
+    }
 }
 
 @Composable

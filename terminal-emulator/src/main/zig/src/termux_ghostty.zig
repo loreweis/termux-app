@@ -1783,18 +1783,6 @@ pub export fn termux_ghostty_session_fill_viewport_links(
     return fillViewportLinksCurrentViewport(handle, out[0..capacity]);
 }
 
-pub export fn termux_ghostty_session_fill_snapshot(
-    session: ?*Session,
-    top_row: i32,
-    buffer: ?[*]u8,
-    capacity: usize,
-) i32 {
-    const handle = session orelse return -1;
-    const out = buffer orelse return -1;
-    _ = handle.setViewportTopRow(top_row);
-    return fillSnapshotCurrentViewport(handle, out[0..capacity]);
-}
-
 fn fillSnapshotCurrentViewport(handle: *Session, out: []u8) i32 {
     const top_row = handle.viewport_top_row;
 

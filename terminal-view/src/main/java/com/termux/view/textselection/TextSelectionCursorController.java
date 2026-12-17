@@ -198,6 +198,9 @@ public class TextSelectionCursorController implements CursorController {
 
     @Override
     public void updatePosition(TextSelectionHandleView handle, int x, int y) {
+        // Dragging a handle means the user wants to act on the new selection, so re-enable the
+        // floating menu even if it was dismissed by an outside tap.
+        terminalView.clearFloatingTextSelectionMenuSuppression();
         TerminalContent terminalContent = terminalView.getTerminalContent();
         final int scrollRows = terminalContent.getActiveRows() - terminalContent.getRows();
         if (handle == mStartHandle) {

@@ -8,12 +8,11 @@ import android.graphics.Typeface;
 import androidx.annotation.Nullable;
 
 import com.termux.terminal.ScreenSnapshot;
-import com.termux.terminal.TerminalContent;
 import com.termux.terminal.TextStyle;
 import com.termux.terminal.WcWidth;
 
 /**
- * Renderer of a {@link TerminalContent} into a {@link Canvas}.
+ * Renderer of a {@link ScreenSnapshot} into a {@link Canvas}.
  * <p/>
  * Saves font metrics, so needs to be recreated each time the typeface or font size changes.
  */
@@ -63,20 +62,6 @@ public final class TerminalRenderer {
             sb.setCharAt(0, (char) i);
             asciiMeasures[i] = mTextPaint.measureText(sb, 0, 1);
         }
-    }
-
-    /** Render the terminal to a canvas with a specified row scroll, and an optional rectangular selection. */
-    public final void render(TerminalContent terminalContent, ScreenSnapshot screenSnapshot, Canvas canvas, int topRow,
-                             int selectionY1, int selectionY2, int selectionX1, int selectionX2) {
-        if (terminalContent == null) {
-            throw new IllegalArgumentException("terminalContent must not be null");
-        }
-        if (screenSnapshot == null) {
-            throw new IllegalArgumentException("screenSnapshot must not be null");
-        }
-
-        terminalContent.fillSnapshot(topRow, screenSnapshot);
-        render(screenSnapshot, canvas, selectionY1, selectionY2, selectionX1, selectionX2, null);
     }
 
     /** Render a pre-filled ScreenSnapshot to a canvas. */

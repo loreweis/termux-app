@@ -269,12 +269,6 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
         return GhosttyNative.nativeGetTranscriptText(requireNativeHandle(), flags);
     }
 
-    @Override
-    public int fillSnapshot(int topRow, ScreenSnapshot snapshot) {
-        setViewportTopRow(topRow);
-        return fillSnapshot(snapshot);
-    }
-
     public int fillSnapshot(ScreenSnapshot snapshot) {
         long snapshotStartNanos = SystemClock.elapsedRealtimeNanos();
         long nativeHandle;

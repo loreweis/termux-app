@@ -88,6 +88,15 @@ class TermuxUiState {
 
     var terminalBackgroundColor by mutableIntStateOf(Color.BLACK)
 
+    /**
+     * OSC 9;4 progress state reported by the libghostty backend for the current session, one of
+     * `TerminalSession.GHOSTTY_PROGRESS_STATE_*`.
+     */
+    var terminalProgressState by mutableIntStateOf(0)
+
+    /** OSC 9;4 progress percentage (0..100), or -1 when the backend did not supply one. */
+    var terminalProgressValue by mutableIntStateOf(-1)
+
     var scrollToSessionIndex by mutableStateOf<Int?>(null)
 
     var rootViewLoggingEnabled by mutableStateOf(false)
@@ -147,6 +156,19 @@ class TermuxUiState {
             sessionListRevision++
         } else {
             Handler(Looper.getMainLooper()).post { sessionListRevision++ }
+        }
+    }
+
+    /**
+     * Update the OSC 9;4 progress reported by the libghostty backend. Called from the terminal
+     * session client, possibly from a background thread.
+     */
+    fun updateTerminalProgress(state: Int, value: Int) {
+        runOnMain {
+            if (terminalProgressState != state || terminalProgressValue != value) {
+                terminalProgressState = state
+                terminalProgressValue = value
+            }
         }
     }
 
@@ -223,6 +245,9 @@ class TermuxUiState {
 
     fun showSessionListDialog() {
         runOnMain {
+            // Opening the list means the "+ New session" flow never completed its gesture, so drop
+            // any pending list refresh request left over from a previous run.
+            scrollToSessionIndex = null
             dialog = TermuxDialog.SessionList
         }
     }

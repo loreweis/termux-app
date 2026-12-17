@@ -1915,6 +1915,9 @@ public final class TerminalView extends View {
     }
 
     private void showTextSelectionCursors(MotionEvent event) {
+        // A brand new selection always gets the floating menu, even if the previous one ended with
+        // the menu dismissed by an outside tap.
+        clearFloatingTextSelectionMenuSuppression();
         getTextSelectionCursorController().show(event);
     }
 
@@ -1987,15 +1990,18 @@ public final class TerminalView extends View {
 
     /** Called by {@link TextSelectionCursorController} when the selection state changes. */
     public void notifyTextSelectionActionsChanged(boolean visible) {
-        if (visible) {
-            // A new/changed selection always re-enables the menu, even if the previous menu was
-            // dismissed by tapping outside of it.
-            mFloatingToolbarSuppressed = false;
-        }
         TextSelectionMenuListener listener = mTextSelectionMenuListener;
         if (listener != null) {
             listener.onTextSelectionMenuVisibilityChanged(visible);
         }
+    }
+
+    /**
+     * Re-enable the floating menu. Called when a new selection starts or its handles are dragged,
+     * i.e. whenever the user explicitly asks to act on a different selection.
+     */
+    void clearFloatingTextSelectionMenuSuppression() {
+        mFloatingToolbarSuppressed = false;
     }
 
     /**

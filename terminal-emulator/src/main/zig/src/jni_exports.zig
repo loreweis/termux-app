@@ -315,43 +315,6 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeFillViewportLinks(
     return result;
 }
 
-pub export fn Java_com_termux_terminal_GhosttyNative_nativeFillSnapshot(
-    env: ?*c.JNIEnv,
-    clazz: c.jclass,
-    native_handle: jlong,
-    top_row: jint,
-    buffer: c.jobject,
-    capacity: jint,
-) jint {
-    _ = clazz;
-
-    const jni = env orelse {
-        ghostty_log.err("jni nativeFillSnapshot missing env handle=0x{x}", .{ native_handle });
-        return -1;
-    };
-    const handle = sessionFromHandle(native_handle) orelse {
-        ghostty_log.err("jni nativeFillSnapshot invalid handle=0x{x}", .{ native_handle });
-        return -1;
-    };
-    if (capacity <= 0) {
-        ghostty_log.err("jni nativeFillSnapshot invalid capacity handle=0x{x} capacity={}", .{ native_handle, capacity });
-        return -1;
-    }
-
-    const address = jni.*.*.GetDirectBufferAddress.?(jni, buffer) orelse {
-        ghostty_log.err("jni nativeFillSnapshot missing direct buffer address handle=0x{x}", .{ native_handle });
-        return -1;
-    };
-    const count = std.math.cast(usize, capacity) orelse return -1;
-    const result = core.termux_ghostty_session_fill_snapshot(handle, top_row, @ptrCast(address), count);
-    if (result < 0) {
-        ghostty_log.err("jni nativeFillSnapshot failed handle=0x{x} topRow={} capacity={} result={}", .{ native_handle, top_row, capacity, result });
-    } else if (result > capacity) {
-        ghostty_log.warn("jni nativeFillSnapshot buffer too small handle=0x{x} topRow={} required={} capacity={}", .{ native_handle, top_row, result, capacity });
-    }
-    return result;
-}
-
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeConsumeTitle(
     env: ?*c.JNIEnv,
     clazz: c.jclass,
