@@ -1011,11 +1011,21 @@ private fun DialogScrim(
             .pointerInput(onDismiss) {
                 detectTapGestures(onTap = { onDismiss() })
             }
-            .systemBarsPadding()
-            .padding(16.dp),
-        contentAlignment = contentAlignment
     ) {
-        content()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                // Keep the sheet above the soft keyboard. Without this the sheet is laid out over
+                // the full height and its bottom (buttons/rows) ends up hidden behind the IME,
+                // because this overlay lives in the activity window and does not get the automatic
+                // window insets a Dialog window would.
+                .imePadding()
+                .systemBarsPadding()
+                .padding(16.dp),
+            contentAlignment = contentAlignment
+        ) {
+            content()
+        }
     }
 }
 
