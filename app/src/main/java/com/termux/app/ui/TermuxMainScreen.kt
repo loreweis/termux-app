@@ -34,7 +34,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -481,133 +480,6 @@ private fun SelectionPillItem(
     )
 }
 
-/**
- * Material 3 floating list used by the "More" entry of the text selection actions menu. It replaces
- * the platform context menu so every action opens in the same Compose dialog style.
- */
-@Composable
-private fun MoreActionsMenu(
-    activity: TermuxActivity,
-    ui: TermuxUiState,
-    dialog: TermuxDialog.MoreActions
-) {
-    val session = activity.getCurrentSession()
-    val pid = session?.getPid() ?: -1
-    val items = remember(dialog, pid) {
-        buildList {
-            add(TermuxActivity.MORE_ACTION_SESSIONS to
-                activity.getString(R.string.action_sessions))
-            add(TermuxActivity.MORE_ACTION_SELECT_URL to
-                activity.getString(R.string.action_select_url))
-            add(TermuxActivity.MORE_ACTION_SHARE_TRANSCRIPT to
-                activity.getString(R.string.action_share_transcript))
-            if (dialog.hasSelectedText) {
-                add(TermuxActivity.MORE_ACTION_SHARE_SELECTED_TEXT to
-                    activity.getString(R.string.action_share_selected_text))
-            }
-            if (dialog.autoFillEnabled) {
-                add(TermuxActivity.MORE_ACTION_AUTOFILL_USERNAME to
-                    activity.getString(R.string.action_autofill_username))
-                add(TermuxActivity.MORE_ACTION_AUTOFILL_PASSWORD to
-                    activity.getString(R.string.action_autofill_password))
-            }
-            add(TermuxActivity.MORE_ACTION_RESET_TERMINAL to
-                activity.getString(R.string.action_reset_terminal))
-            add(TermuxActivity.MORE_ACTION_KILL_PROCESS to
-                activity.getString(R.string.action_kill_process, pid))
-            add(TermuxActivity.MORE_ACTION_STYLING to
-                activity.getString(R.string.action_style_terminal))
-            add(TermuxActivity.MORE_ACTION_TOGGLE_KEEP_SCREEN_ON to
-                activity.getString(R.string.action_toggle_keep_screen_on))
-            add(TermuxActivity.MORE_ACTION_HELP to
-                activity.getString(R.string.action_open_help))
-            add(TermuxActivity.MORE_ACTION_SETTINGS to
-                activity.getString(R.string.action_open_settings))
-            add(TermuxActivity.MORE_ACTION_REPORT to
-                activity.getString(R.string.action_report_issue))
-        }
-    }
-
-    // Rendered inline instead of inside a Dialog window: a Dialog takes window focus, which hides
-    // the soft keyboard while the user is looking through the More list.
-    DialogScrim(
-        onDismiss = { ui.dismissDialog() },
-        contentAlignment = Alignment.Center
-    ) {
-        Surface(
-            modifier = Modifier
-                .widthIn(max = 380.dp)
-                .fillMaxWidth(0.9f)
-                .heightIn(max = 640.dp)
-                .padding(horizontal = 16.dp, vertical = 16.dp)
-                // Swallow taps on the sheet without taking focus (clickable would make it
-                // focusable and steal focus from the terminal, killing IME input).
-                .pointerInput(Unit) { detectTapGestures { } },
-            shape = RoundedCornerShape(16.dp),
-            tonalElevation = 4.dp,
-            color = MaterialTheme.colorScheme.surface
-        ) {
-            LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                items(items) { (id, label) ->
-                    if (id == TermuxActivity.MORE_ACTION_TOGGLE_KEEP_SCREEN_ON) {
-                        MoreActionRow(
-                            label = label,
-                            // Checkbox reflects the current keep-screen-on state.
-                            checked = dialog.keepScreenOn,
-                            onClick = {
-                                activity.toggleKeepScreenOn()
-                                ui.showMoreActionsMenu(
-                                    dialog.hasSelectedText,
-                                    dialog.autoFillEnabled,
-                                    activity.getTerminalView().getKeepScreenOn()
-                                )
-                            }
-                        )
-                    } else {
-                        MoreActionRow(label = label) {
-                            activity.onTextSelectionMoreActionSelected(id)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * Single row of the floating "More" list. Rows that represent a toggle show a Material 3 checkbox
- * so their state is visible, matching the original Termux options menu checkable items.
- */
-@Composable
-private fun MoreActionRow(
-    label: String,
-    checked: Boolean? = null,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            color = MaterialTheme.colorScheme.onSurface,
-            fontSize = 15.sp,
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 20.dp, end = 8.dp, top = 7.dp, bottom = 7.dp)
-        )
-        if (checked != null) {
-            Checkbox(
-                checked = checked,
-                // Row handles the click; a live checkbox would fire twice for one tap.
-                onCheckedChange = null,
-                modifier = Modifier.padding(end = 12.dp)
-            )
-        }
-    }
-}
 
 @Composable
 private fun SessionListDialog(
@@ -953,8 +825,6 @@ private fun TermuxDialogs(activity: TermuxActivity, ui: TermuxUiState) {
         is TermuxDialog.SessionList -> SessionListDialog(activity, ui)
 
         is TermuxDialog.SelectionActions -> SelectionActionsMenu(activity, ui, dialog)
-
-        is TermuxDialog.MoreActions -> MoreActionsMenu(activity, ui, dialog)
 
         is TermuxDialog.Settings -> SettingsDialog(ui)
 

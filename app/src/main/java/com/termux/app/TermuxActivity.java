@@ -798,13 +798,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     public void onTextSelectionMenuActionSelected(int action) {
         mUiState.dismissSelectionActions();
         if (action == TextSelectionCursorController.ACTION_MORE) {
-            // Replace the platform context menu with our own floating Material 3 actions list.
-            boolean hasSelectedText = !DataUtils.isNullOrEmpty(mTerminalView.getSelectedText());
+            // Restore the upstream Termux flow for "More": the platform ContextMenu built by
+            // onCreateContextMenu() is a non-focusable popup, so it shows over the terminal without
+            // dismissing the soft keyboard, and it already carries every item (including the
+            // checkable keep-screen-on entry) plus its own outside-tap dismissal.
             mTerminalView.storeTextSelectionAndStop();
-            mUiState.showMoreActionsMenu(
-                hasSelectedText,
-                mTerminalView.isAutoFillEnabled(),
-                mTerminalView.getKeepScreenOn());
+            mTerminalView.showContextMenu();
             return;
         }
         mTerminalView.performTextSelectionAction(action);
@@ -819,67 +818,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         mUiState.dismissSelectionActions();
         mTerminalView.suppressFloatingTextSelectionMenu();
     }
-
-    /** Invoked by the floating Compose "More" list. */
-    public void onTextSelectionMoreActionSelected(int action) {
-        mUiState.dismissDialog();
-        switch (action) {
-            case CONTEXT_MENU_SESSIONS_ID:
-                mUiState.showSessionListDialog();
-                break;
-            case CONTEXT_MENU_SELECT_URL_ID:
-                mTermuxTerminalViewClient.showUrlSelection();
-                break;
-            case CONTEXT_MENU_SHARE_TRANSCRIPT_ID:
-                mTermuxTerminalViewClient.shareSessionTranscript();
-                break;
-            case CONTEXT_MENU_SHARE_SELECTED_TEXT:
-                mTermuxTerminalViewClient.shareSelectedText();
-                break;
-            case CONTEXT_MENU_AUTOFILL_USERNAME:
-                mTerminalView.requestAutoFillUsername();
-                break;
-            case CONTEXT_MENU_AUTOFILL_PASSWORD:
-                mTerminalView.requestAutoFillPassword();
-                break;
-            case CONTEXT_MENU_RESET_TERMINAL_ID:
-                onResetTerminalSession(getCurrentSession());
-                break;
-            case CONTEXT_MENU_KILL_PROCESS_ID:
-                showKillSessionDialog(getCurrentSession());
-                break;
-            case CONTEXT_MENU_STYLING_ID:
-                showStylingDialog();
-                break;
-            case CONTEXT_MENU_TOGGLE_KEEP_SCREEN_ON:
-                toggleKeepScreenOn();
-                break;
-            case CONTEXT_MENU_HELP_ID:
-                ShareUtils.openUrl(this, TermuxConstants.TERMUX_WIKI_URL);
-                break;
-            case CONTEXT_MENU_SETTINGS_ID:
-                mUiState.showSettingsDialog();
-                break;
-            case CONTEXT_MENU_REPORT_ID:
-                mTermuxTerminalViewClient.reportIssueFromTranscript();
-                break;
-        }
-    }
-
-    /** Selection "More" list item ids, kept in sync with the context menu ids above. */
-    public static final int MORE_ACTION_SESSIONS = 12;
-    public static final int MORE_ACTION_SELECT_URL = 0;
-    public static final int MORE_ACTION_SHARE_TRANSCRIPT = 1;
-    public static final int MORE_ACTION_SHARE_SELECTED_TEXT = 10;
-    public static final int MORE_ACTION_AUTOFILL_USERNAME = 11;
-    public static final int MORE_ACTION_AUTOFILL_PASSWORD = 2;
-    public static final int MORE_ACTION_RESET_TERMINAL = 3;
-    public static final int MORE_ACTION_KILL_PROCESS = 4;
-    public static final int MORE_ACTION_STYLING = 5;
-    public static final int MORE_ACTION_TOGGLE_KEEP_SCREEN_ON = 6;
-    public static final int MORE_ACTION_HELP = 7;
-    public static final int MORE_ACTION_SETTINGS = 8;
-    public static final int MORE_ACTION_REPORT = 9;
 
     public ExtraKeysState getExtraKeysState() {
         return mExtraKeysState;
