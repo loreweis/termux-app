@@ -5,6 +5,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -539,7 +541,9 @@ private fun MoreActionsMenu(
                 .fillMaxWidth(0.9f)
                 .heightIn(max = 640.dp)
                 .padding(horizontal = 16.dp, vertical = 16.dp)
-                .clickable { },
+                // Swallow taps on the sheet without taking focus (clickable would make it
+                // focusable and steal focus from the terminal, killing IME input).
+                .pointerInput(Unit) { detectTapGestures { } },
             shape = RoundedCornerShape(16.dp),
             tonalElevation = 4.dp,
             color = MaterialTheme.colorScheme.surface
@@ -753,7 +757,7 @@ private fun RenameSessionOverlay(
                 modifier = Modifier
                     .widthIn(max = 400.dp)
                     .fillMaxWidth()
-                    .clickable { },
+                    .pointerInput(Unit) { detectTapGestures { } },
                 shape = RoundedCornerShape(16.dp),
                 tonalElevation = 6.dp,
                 color = MaterialTheme.colorScheme.surface
@@ -802,8 +806,9 @@ private fun SettingsDialog(ui: TermuxUiState) {
                 .widthIn(max = 520.dp)
                 .fillMaxWidth()
                 .fillMaxHeight(0.8f)
-                // Swallow taps inside the sheet so only the backdrop closes the dialog.
-                .clickable { },
+                // Swallow taps inside the sheet so only the backdrop closes the dialog. Using
+                // pointerInput keeps the sheet non-focusable so the terminal keeps IME input.
+                .pointerInput(Unit) { detectTapGestures { } },
             shape = RoundedCornerShape(20.dp),
             tonalElevation = 4.dp,
             color = MaterialTheme.colorScheme.surface
@@ -832,7 +837,7 @@ private fun ReportDialog(activity: TermuxActivity, ui: TermuxUiState, dialog: Te
                 .widthIn(max = 520.dp)
                 .fillMaxWidth()
                 .fillMaxHeight(0.8f)
-                .clickable { },
+                .pointerInput(Unit) { detectTapGestures { } },
             shape = RoundedCornerShape(20.dp),
             tonalElevation = 4.dp,
             color = MaterialTheme.colorScheme.surface
@@ -1000,8 +1005,12 @@ private fun DialogScrim(
             // Scrim must cover the whole screen (including behind the system bars), while the
             // content is inset below them and above the keyboard.
             .background(Color.Black.copy(alpha = 0.45f))
-            // Consume taps on the backdrop; the child surface swallows its own taps below.
-            .clickable(onClick = onDismiss)
+            // pointerInput instead of clickable: tap gestures do not take focus, so the terminal
+            // keeps focus (and the IME stays attached) while the sheet is open. clickable would
+            // move focus and dismiss - then re-show - the keyboard, which is the flicker we saw.
+            .pointerInput(onDismiss) {
+                detectTapGestures(onTap = { onDismiss() })
+            }
             .systemBarsPadding()
             .padding(16.dp),
         contentAlignment = contentAlignment

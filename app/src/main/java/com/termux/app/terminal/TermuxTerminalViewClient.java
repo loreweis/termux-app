@@ -627,7 +627,11 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 // hand-off between TerminalView and the toolbar input, which caused the keyboard to
                 // close and immediately pop back up ("flick") when swiping to the input page.
                 boolean textInputViewHasFocus = mActivity.isToolbarTextInputFocused()
-                    || mActivity.isToolbarInputPageActive();
+                    || mActivity.isToolbarInputPageActive()
+                    // Floating lists are drawn inside this same window, so the IME must not be
+                    // dismissed while one is open. Re-showing it afterwards caused the keyboard
+                    // flicker seen when the More list appeared.
+                    || mActivity.isFloatingListVisible();
 
                 if (hasFocus || textInputViewHasFocus) {
                     if (mShowSoftKeyboardIgnoreOnce) {

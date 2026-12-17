@@ -277,6 +277,14 @@ class TermuxUiState {
         dialog = null
     }
 
+    /**
+     * Whether any floating list/sheet is currently shown over the terminal.
+     *
+     * Used to keep the soft keyboard attached while such a sheet is open: hiding and re-showing the
+     * IME for every sheet wastes resources and causes a visible flicker.
+     */
+    fun isAnyDialogShowing(): Boolean = dialog != null
+
     private fun runOnMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             block()

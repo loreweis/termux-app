@@ -93,6 +93,27 @@ public final class TerminalView extends View {
     /** What was left in from scrolling movement. */
     float mScrollRemainder;
 
+    /**
+     * Resize coalescing, mirroring termux-ghostty's [ResizeCoalescer].
+     *
+     * <p>The soft keyboard show/hide animation delivers dozens of view sizes within a few hundred
+     * milliseconds. Reflowing the Ghostty backend for every one of them stalls the frame and the
+     * terminal visibly blinks. The first resize while idle applies immediately (attach, rotation),
+     * and any burst arriving inside {@link #RESIZE_COALESCE_MILLIS} collapses into a single
+     * trailing apply.</p>
+     */
+    private static final long RESIZE_COALESCE_MILLIS = 60L;
+    private final Handler mResizeHandler = new Handler(Looper.getMainLooper());
+    private final Runnable mApplyPendingResize = new Runnable() {
+        @Override
+        public void run() {
+            applyPendingResize();
+        }
+    };
+    private boolean mResizePending;
+    private long mLastResizeApplyUptimeMillis = -RESIZE_COALESCE_MILLIS;
+    private int mPendingColumns, mPendingRows, mPendingCellWidthPixels, mPendingCellHeightPixels;
+
     /** If non-zero, this is the last unicode code point received if that was a combining character. */
     int mCombiningAccent;
 
@@ -398,6 +419,12 @@ public final class TerminalView extends View {
                 if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) mClient.logInfo(LOG_TAG, "IME: finishComposingText()");
                 super.finishComposingText();
 
+                if (dismissOverlayForInput()) {
+                    // The press only closed a floating sheet, like an outside tap in the original
+                    // Termux popups. Swallow it so it does not also hit the shell.
+                    getEditable().clear();
+                    return true;
+                }
                 sendTextToTerminal(getEditable());
                 getEditable().clear();
                 return true;
@@ -412,6 +439,10 @@ public final class TerminalView extends View {
 
                 if (!hasActiveTerminalBackend()) return true;
 
+                if (dismissOverlayForInput()) {
+                    getEditable().clear();
+                    return true;
+                }
                 Editable content = getEditable();
                 sendTextToTerminal(content);
                 content.clear();
@@ -423,6 +454,7 @@ public final class TerminalView extends View {
                 if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) {
                     mClient.logInfo(LOG_TAG, "IME: deleteSurroundingText(" + leftLength + ", " + rightLength + ")");
                 }
+                if (dismissOverlayForInput()) return true;
                 // The stock Samsung keyboard with 'Auto check spelling' enabled sends leftLength > 1.
                 KeyEvent deleteKey = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL);
                 for (int i = 0; i < leftLength; i++) sendKeyEvent(deleteKey);
@@ -1325,6 +1357,10 @@ public final class TerminalView extends View {
             return super.onKeyDown(keyCode, event);
         }
 
+        // A key press while the host shows a floating sheet closes it, exactly like pressing the
+        // empty screen behind a popup in the original Termux. The press is consumed by the dismiss.
+        if (dismissOverlayForInput()) return true;
+
         final int metaState = event.getMetaState();
         final boolean controlDown = event.isCtrlPressed() || mClient.readControlKey();
         final boolean leftAltDown = (metaState & KeyEvent.META_ALT_LEFT_ON) != 0 || mClient.readAltKey();
@@ -1531,16 +1567,56 @@ public final class TerminalView extends View {
         // Set to 80 and 24 if you want to enable vttest.
         int newColumns = Math.max(4, (int) (viewWidth / mRenderer.mFontWidth));
         int newRows = Math.max(4, (viewHeight - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
+        // Compare against the pending target (not just the applied size) so a burst that returns
+        // to the current size, e.g. the keyboard closing again, cancels the queued apply instead of
+        // reflowing to a stale intermediate viewport.
+        int targetColumns = mResizePending ? mPendingColumns : mTermSession.getColumns();
+        int targetRows = mResizePending ? mPendingRows : mTermSession.getRows();
+        int targetCellWidth = mResizePending ? mPendingCellWidthPixels : mTermSession.getCellWidthPixels();
+        int targetCellHeight = mResizePending ? mPendingCellHeightPixels : mTermSession.getCellHeightPixels();
         boolean sizeChanged = !hasActiveTerminalBackend()
-            || newColumns != mTermSession.getColumns()
-            || newRows != mTermSession.getRows()
-            || cellWidthPixels != mTermSession.getCellWidthPixels()
-            || cellHeightPixels != mTermSession.getCellHeightPixels();
+            || newColumns != targetColumns
+            || newRows != targetRows
+            || cellWidthPixels != targetCellWidth
+            || cellHeightPixels != targetCellHeight;
         if (!sizeChanged) {
+            // The viewport is back to the applied size. Drop any queued trailing apply so a
+            // keyboard open/close burst does not end with a reflow to an intermediate size.
+            mResizePending = false;
+            mResizeHandler.removeCallbacks(mApplyPendingResize);
             return;
         }
 
-        mTermSession.updateSize(newColumns, newRows, cellWidthPixels, cellHeightPixels);
+        mPendingColumns = newColumns;
+        mPendingRows = newRows;
+        mPendingCellWidthPixels = cellWidthPixels;
+        mPendingCellHeightPixels = cellHeightPixels;
+
+        boolean burstPending = mResizePending;
+        mResizeHandler.removeCallbacks(mApplyPendingResize);
+
+        long now = SystemClock.uptimeMillis();
+        boolean idleLongEnough = now - mLastResizeApplyUptimeMillis >= RESIZE_COALESCE_MILLIS;
+        if (!burstPending && idleLongEnough) {
+            // First resize while idle (attach, rotation, font change) stays synchronous so the
+            // backend is initialized deterministically.
+            applyPendingResize();
+        } else {
+            // Inside a keyboard show/hide burst: collapse every intermediate viewport into one
+            // trailing apply instead of reflowing the backend on every animation frame.
+            mResizePending = true;
+            mResizeHandler.postDelayed(mApplyPendingResize, RESIZE_COALESCE_MILLIS);
+        }
+    }
+
+    private void applyPendingResize() {
+        mResizePending = false;
+        mResizeHandler.removeCallbacks(mApplyPendingResize);
+        if (mTermSession == null) return;
+
+        mLastResizeApplyUptimeMillis = SystemClock.uptimeMillis();
+        mTermSession.updateSize(mPendingColumns, mPendingRows,
+            mPendingCellWidthPixels, mPendingCellHeightPixels);
         mClient.onTerminalReady();
 
         mTopRow = 0;
@@ -1986,6 +2062,33 @@ public final class TerminalView extends View {
 
     public void setTextSelectionMenuListener(@Nullable TextSelectionMenuListener listener) {
         mTextSelectionMenuListener = listener;
+    }
+
+    /** Optional listener invoked when input arrives while a host overlay (sheet) is shown. */
+    @Nullable private java.util.function.BooleanSupplier mOnInputWhileOverlayVisible;
+
+    /**
+     * Register a callback fired on the first terminal input (IME text or key press) that arrives
+     * while the host is showing a floating sheet.
+     *
+     * <p>Key presses are delivered by the IME window, which sits above the activity window, so a
+     * tap on the keyboard never reaches the sheet's dismiss scrim. The original Termux popup menus
+     * closed in that situation because the popup received an "outside" touch. The callback returns
+     * true when it closed a sheet, and the triggering input is then swallowed so the press only
+     * dismisses the sheet instead of also running a command in the shell behind it.</p>
+     */
+    public void setOnInputWhileOverlayVisible(
+        @Nullable java.util.function.BooleanSupplier listener) {
+        mOnInputWhileOverlayVisible = listener;
+    }
+
+    /**
+     * @return true if a host overlay was visible and has now been dismissed, in which case the
+     *         triggering input must be swallowed so the press only closes the sheet.
+     */
+    private boolean dismissOverlayForInput() {
+        java.util.function.BooleanSupplier listener = mOnInputWhileOverlayVisible;
+        return listener != null && listener.getAsBoolean();
     }
 
     /** Called by {@link TextSelectionCursorController} when the selection state changes. */

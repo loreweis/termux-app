@@ -465,6 +465,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             mTerminalView.setDefaultFocusHighlightEnabled(false);
         mTerminalView.setTerminalViewClient(mTermuxTerminalViewClient);
         mTerminalView.setTextSelectionMenuListener(mTextSelectionMenuListener);
+        mTerminalView.setOnInputWhileOverlayVisible(this::dismissFloatingSheetsOnInput);
 
         if (mTermuxTerminalViewClient != null)
             mTermuxTerminalViewClient.onCreate();
@@ -748,6 +749,25 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      */
     public boolean isToolbarInputPageActive() {
         return mUiState != null && mUiState.getToolbarPage() == 1;
+    }
+
+    /** Whether a floating list/sheet is covering the terminal right now. */
+    public boolean isFloatingListVisible() {
+        return mUiState != null && mUiState.isAnyDialogShowing();
+    }
+
+    /**
+     * Close the floating sheet when the user types on the keyboard while it is open.
+     *
+     * <p>The soft keyboard is its own window above the activity, so taps on it never reach the
+     * sheet's dismiss scrim. The original Termux popup menus closed on such taps; forwarding the
+     * first input event from {@link TerminalView} restores that behaviour while the key itself is
+     * still delivered to the terminal.</p>
+     */
+    private boolean dismissFloatingSheetsOnInput() {
+        if (mUiState == null || !mUiState.isAnyDialogShowing()) return false;
+        mUiState.dismissDialog();
+        return true;
     }
 
     public TermuxTerminalExtraKeys getTermuxTerminalExtraKeys() {
