@@ -2000,7 +2000,7 @@ public final class TerminalView extends View {
      * Re-enable the floating menu. Called when a new selection starts or its handles are dragged,
      * i.e. whenever the user explicitly asks to act on a different selection.
      */
-    void clearFloatingTextSelectionMenuSuppression() {
+    public void clearFloatingTextSelectionMenuSuppression() {
         mFloatingToolbarSuppressed = false;
     }
 
